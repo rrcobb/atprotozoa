@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>knolling — your moots, scattered and squared away</title>
+    <meta
+      name="description"
+      content="Type a Bluesky handle. Every moot hashes to one fixed ordinary object, flung across a virtual studio worktop. Drag to arrange it by hand, or hit 'knoll it' to snap into a tidy flat-lay. Hold an object to hear its person's latest post."
+    />
+    <meta property="og:title" content="knolling" />
+    <meta property="og:description" content="Your atproto friends, scattered as ordinary objects — then knolled into a tidy flat-lay." />
+    <style>
+      :root {
+        --bg: #0c0e12;
+        --panel: #14171d;
+        --ink: #e7e8ea;
+        --muted: #8a8f99;
+        --faint: #262a32;
+        --accent: #7fb8ff;
+        --accent-dim: #3a5a80;
+        --warn: #ff8b7f;
+        --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code",
+          "Roboto Mono", Menlo, Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; background: var(--bg); color: var(--ink);
+        font-family: var(--mono); font-size: 14px; line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap { max-width: 900px; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+      header h1 { font-size: 1.5rem; margin: 0 0 0.35rem; font-weight: 600; letter-spacing: -0.01em; }
+      header p { color: var(--muted); margin: 0 0 1.75rem; font-size: 0.87rem; max-width: 62ch; }
+
+      form#load-form { display: flex; gap: 0.5rem; margin-bottom: 0.6rem; }
+      #handle-input {
+        flex: 1; font-family: var(--mono); font-size: 0.9rem; color: var(--ink);
+        background: var(--panel); border: 1px solid var(--faint); border-radius: 6px;
+        padding: 0.55rem 0.7rem;
+      }
+      #handle-input:focus { outline: none; border-color: var(--accent-dim); }
+      form#load-form button {
+        font-family: var(--mono); font-size: 0.85rem; color: var(--bg);
+        background: var(--accent); border: none; border-radius: 6px;
+        padding: 0 1rem; cursor: pointer; font-weight: 600;
+      }
+      form#load-form button:hover { filter: brightness(1.08); }
+
+      #status { min-height: 1.2rem; color: var(--muted); font-size: 0.82rem; margin-bottom: 1.25rem; }
+      #status.error { color: var(--warn); }
+
+      #stage[hidden] { display: none; }
+      #stage { position: relative; }
+
+      .canvas-wrap {
+        margin-bottom: 0.75rem; line-height: 0;
+      }
+      #worktop {
+        display: block; width: 100%; height: auto; aspect-ratio: 1000 / 640; touch-action: none;
+        border-radius: 10px; border: 1px solid var(--faint);
+      }
+
+      #tooltip {
+        position: absolute; pointer-events: none; z-index: 3;
+        background: rgba(10, 12, 16, 0.92); color: var(--ink);
+        border: 1px solid var(--faint); border-radius: 6px;
+        padding: 0.4rem 0.6rem; font-size: 0.76rem; line-height: 1.4;
+        max-width: 220px; box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+      }
+      #tooltip[hidden] { display: none; }
+      #tooltip b { color: var(--accent); font-weight: 600; }
+
+      #caption {
+        min-height: 2.4rem; margin-bottom: 0.75rem; padding: 0.5rem 0.75rem;
+        background: var(--panel); border: 1px solid var(--faint); border-radius: 8px;
+        font-size: 0.82rem; line-height: 1.5;
+      }
+      #caption[hidden] { display: none; }
+      #caption .caption-handle { color: var(--accent); font-weight: 600; margin-right: 0.5em; text-decoration: none; }
+      #caption .caption-handle:hover { text-decoration: underline; }
+      #caption .caption-text { color: var(--ink); }
+
+      .controls {
+        display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+        padding: 0.8rem 1rem; margin-bottom: 1rem;
+        background: var(--panel); border: 1px solid var(--faint); border-radius: 8px;
+      }
+      .controls button {
+        font-family: var(--mono); font-size: 0.82rem; font-weight: 600; cursor: pointer;
+        border-radius: 6px; padding: 0.5rem 0.9rem;
+        background: transparent; color: var(--ink); border: 1px solid var(--accent-dim);
+      }
+      .controls button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+      .controls button:disabled { opacity: 0.4; cursor: default; }
+      #toggle-btn { background: var(--accent); color: var(--bg); border: none; }
+      #toggle-btn:hover:not(:disabled) { filter: brightness(1.08); }
+      #toggle-btn:disabled { opacity: 0.4; }
+      #voice-label {
+        display: inline-flex; align-items: center; gap: 0.35rem;
+        color: var(--muted); font-size: 0.8rem; cursor: pointer; user-select: none;
+      }
+      #voice-label input { accent-color: var(--accent); cursor: pointer; }
+      #meta { margin-left: auto; color: var(--muted); font-size: 0.78rem; }
+
+      footer {
+        margin-top: 2.5rem; padding-top: 0.75rem; border-top: 1px solid var(--faint);
+        color: var(--muted); font-size: 0.75rem;
+      }
+      footer a { color: var(--accent); text-decoration: none; }
+      footer a:hover { text-decoration: underline; }
+
+      @media (max-width: 560px) {
+        #meta { margin-left: 0; width: 100%; order: 10; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>kn<span onclick='var e=document.getElementById("handle-input");if(e){e.value="@cee.wtf";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));e.focus();}' style="cursor:pointer">o</span>lling</h1>
+        <p>
+          type a Bluesky handle. every moot (mutual, widened to follows if
+          there aren't enough) hashes to one fixed ordinary object — a mug, a
+          stapler, a lost sunglasses, always the same one for that account,
+          forever — and lands flung across a virtual studio worktop. drag an
+          object to move it; grab its little handle to spin it — arrange the
+          desk by hand, or hit "knoll it" and let every object glide into a
+          tidy, grouped, right-angled flat-lay instead. while you're holding
+          someone, their latest post shows up in the caption below the desk
+          (and can be read aloud — flip the voice toggle on) — click their
+          handle there to visit them.
+        </p>
+      </header>
+
+      <form id="load-form">
+        <input id="handle-input" placeholder="handle.bsky.social" autocomplete="off" />
+        <button type="submit">spread them out</button>
+      </form>
+      <div id="status"></div>
+
+      <div id="stage" hidden>
+        <div class="canvas-wrap">
+          <canvas id="worktop" width="1000" height="640"></canvas>
+          <div id="tooltip" hidden></div>
+        </div>
+        <div id="caption" hidden></div>
+        <div class="controls">
+          <button id="toggle-btn" data-knolled="0">knoll it</button>
+          <button id="shuffle-btn" title="toss them again">🎲 shuffle</button>
+          <button id="download-btn" title="save a PNG of the worktop">⭳ download</button>
+          <button id="share-btn" title="share the worktop">share</button>
+          <label id="voice-label" title="read the held object's latest post aloud">
+            <input type="checkbox" id="voice-toggle" /> 🔊 voice
+          </label>
+          <span id="meta"></span>
+        </div>
+      </div>
+
+      <footer>
+        built on <a href="https://atproto.com">atproto</a> · public AppView
+        reads only, laid out live in the browser · object per DID is a pure
+        hash (FNV-1a), stable forever, same convention as
+        <a href="https://mootdrone.bisks.net">mootdrone</a> · moots-graph
+        logic copied from <a href="https://mootdrone.bisks.net">mootdrone</a>
+      </footer>
+    </div>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script type="module" src="app.js"></script>
+  
+    <!-- chicken mode (added across projects by @buildthis.bisks.net) -->
+    <style>
+      #cm-toggle {
+        position: fixed;
+        right: 0.85rem;
+        bottom: 0.85rem;
+        z-index: 2147483000;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 0.7rem;
+        line-height: 1;
+        background: rgba(20, 20, 20, 0.72);
+        color: #ddd;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 999px;
+        padding: 0.45rem 0.6rem;
+        cursor: pointer;
+        -webkit-backdrop-filter: blur(4px);
+        backdrop-filter: blur(4px);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      }
+      #cm-toggle.on { background: #f4b400; color: #1a1206; border-color: #f4b400; }
+      #cm-coop {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 2.2rem;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 2147483000;
+        display: none;
+      }
+      #cm-coop.on { display: block; }
+      .cm-chicken {
+        position: absolute;
+        bottom: 0.1rem;
+        font-size: 1.5rem;
+        transform: scaleX(-1);
+        animation-name: cm-strut;
+        animation-timing-function: linear;
+        animation-iteration-count: infinite;
+        filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.5));
+      }
+      @keyframes cm-strut {
+        0% { transform: translateX(-3rem) scaleX(-1); }
+        48% { transform: translateX(calc(100vw + 3rem)) scaleX(-1) translateY(-0.3rem); }
+        50% { transform: translateX(calc(100vw + 3rem)) scaleX(1); }
+        98% { transform: translateX(-3rem) scaleX(1) translateY(-0.3rem); }
+        100% { transform: translateX(-3rem) scaleX(-1); }
+      }
+    </style>
+    <button id="cm-toggle" type="button" title="it's not really corgi mode">🐔</button>
+    <div id="cm-coop"></div>
+    <script>
+      (function () {
+        var coop = document.getElementById("cm-coop");
+        var toggle = document.getElementById("cm-toggle");
+        if (!coop || !toggle) return;
+        var KEY = "chicken-mode";
+        var spawner = null;
+
+        function spawn() {
+          var c = document.createElement("div");
+          c.className = "cm-chicken";
+          c.textContent = Math.random() < 0.15 ? "🐓" : "🐔";
+          var duration = 14 + Math.random() * 10;
+          c.style.animationDuration = duration + "s";
+          c.style.animationDelay = -Math.random() * duration + "s";
+          c.style.fontSize = (1.1 + Math.random() * 0.9) + "rem";
+          coop.appendChild(c);
+        }
+        function start() {
+          if (spawner) return;
+          coop.innerHTML = "";
+          for (var i = 0; i < 5; i++) spawn();
+          spawner = setInterval(function () {
+            if (coop.children.length < 8) spawn();
+          }, 4000);
+        }
+        function stop() {
+          if (spawner) clearInterval(spawner);
+          spawner = null;
+          coop.innerHTML = "";
+        }
+        function setMode(on) {
+          coop.classList.toggle("on", on);
+          toggle.classList.toggle("on", on);
+          if (on) start(); else stop();
+          try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (e) {}
+        }
+        toggle.addEventListener("click", function () {
+          setMode(!coop.classList.contains("on"));
+        });
+        var startedOn = false;
+        try { startedOn = localStorage.getItem(KEY) === "1"; } catch (e) {}
+        if (startedOn) setMode(true);
+      })();
+    </script>
+    <!-- /chicken mode -->
+</body>
+</html>

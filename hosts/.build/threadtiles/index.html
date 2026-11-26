@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>threadtiles — every image in a thread, tiled</title>
+    <meta name="description" content="Paste a Bluesky thread link and get every image posted anywhere in the thread as one tiled grid you can download or share." />
+    <meta property="og:title" content="threadtiles — every image in a thread, tiled" />
+    <meta property="og:description" content="Paste a Bluesky thread link. Get all its images as one grid." />
+    <meta property="og:image" content="https://threadtiles.bisks.net/og.png" />
+    <meta property="og:url" content="https://threadtiles.bisks.net/" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      :root { --bg:#0c0c0f; --panel:#15151a; --line:#2a2a32; --ink:#f0f0f4; --dim:#9a9aa8; --accent:#6ee7a8; --err:#ff8a80; }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; }
+      body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+      .wrap { max-width: 980px; margin: 0 auto; padding: 3rem 1.1rem 4rem; }
+      header { text-align: center; margin-bottom: 1.6rem; }
+      h1 { font-size: clamp(1.9rem, 8vw, 2.6rem); margin: 0 0 .5rem; letter-spacing: -.02em; }
+      h1 .tag { color: var(--accent); }
+      header p { color: var(--dim); max-width: 48ch; margin: 0 auto; font-size: .95rem; }
+      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem; }
+      label.field { display: block; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin-bottom: .4rem; }
+      .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+      input[type="text"] { flex: 1; min-width: 16ch; font: inherit; padding: .6rem .75rem; border: 1px solid var(--line); background: #0a0a0d; color: var(--ink); border-radius: 8px; }
+      input:focus { outline: none; border-color: var(--accent); }
+      input[type="range"] { accent-color: var(--accent); }
+      button { font: inherit; font-weight: 700; font-size: .9rem; padding: .6rem .95rem; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; cursor: pointer; }
+      button:hover:not(:disabled) { border-color: var(--accent); }
+      button:disabled { opacity: .4; cursor: default; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #07140d; }
+      .status { font-size: .85rem; color: var(--dim); margin-top: .7rem; min-height: 1.3em; }
+      .status.err { color: var(--err); }
+      #result { margin-top: 1.1rem; }
+      .tools { gap: 1.2rem; font-size: .85rem; color: var(--dim); margin-bottom: .9rem; }
+      .tools label { display: flex; gap: .45rem; align-items: center; }
+      #board { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 8px; background: #000; }
+      .actions { justify-content: center; margin-top: 1rem; }
+      .fine { font-size: .8rem; color: var(--dim); margin-top: .7rem; }
+      #list { margin-top: 1rem; font-size: .8rem; color: var(--dim); columns: 2 220px; }
+      #list a { color: var(--dim); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      footer { margin-top: 2.4rem; color: var(--dim); font-size: .78rem; text-align: center; }
+      footer a { color: var(--dim); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1><span class="tag" onclick='var e=document.getElementById("url");if(e){e.focus();}' style="cursor:pointer">t</span>hreadtiles</h1>
+        <p>paste a bluesky thread link. every image posted anywhere in that thread comes back as one tiled grid.</p>
+      </header>
+
+      <section class="panel">
+        <form id="form">
+          <label class="field" for="url">thread link (any post in it)</label>
+          <div class="row">
+            <input id="url" type="text" placeholder="https://bsky.app/profile/…/post/…" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <button type="submit" id="go" class="primary">tile it</button>
+          </div>
+        </form>
+        <div class="status" id="status"></div>
+
+        <div id="result" hidden>
+          <div class="row tools">
+            <label>tile size <input id="size" type="range" min="120" max="800" step="20" value="360" /></label>
+            <label>gap <input id="gap" type="range" min="0" max="24" value="4" /></label>
+            <label><input id="crop" type="checkbox" checked /> crop to square</label>
+            <label><input id="op" type="checkbox" /> only the original poster</label>
+          </div>
+          <canvas id="board"></canvas>
+          <div class="row actions">
+            <button type="button" id="dl">download png</button>
+            <button type="button" id="shareBtn">share image</button>
+            <a id="intent" href="#" target="_blank" rel="noopener"><button type="button">post about it</button></a>
+          </div>
+          <div id="list"></div>
+        </div>
+
+        <div class="fine">
+          reads the whole thread (the posts above, and every reply tree below, including images inside quoted posts) from the public bluesky appview and
+          draws the grid in your browser, oldest image first. video posts show their thumbnail.
+        </div>
+      </section>
+
+      <footer>
+        part of <a href="https://bisks.net">bisks.net</a>
+        · <a href="https://rateyourbuild.bisks.net/site/threadtiles" target="_blank" rel="noopener">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+
+    <script type="module">
+      import { parsePostRef, collectTiles, truncatedUris, gridDims, fitTile, postUrl } from "./lib/thread.js";
+
+      const API = "https://public.api.bsky.app/xrpc/";
+      // getPostThread's own maximums for depth and parentHeight; the whole thread, not a sample.
+      const MAX_DEPTH = 1000, MAX_PARENTS = 1000;
+      // Browsers cap canvas size (iOS Safari is the tightest: ~16.7M px area, ~4096 edge is safe).
+      const MOBILE = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      const MAX_EDGE = MOBILE ? 4096 : 16384;
+      const MAX_PIXELS = MOBILE ? 16e6 : 120e6;
+
+      const $ = (id) => document.getElementById(id);
+      const status = (msg, err) => { $("status").textContent = msg; $("status").className = "status" + (err ? " err" : ""); };
+
+      let loaded = null; // { tiles, imgs[], threadUrl }
+
+      async function api(path) {
+        const r = await fetch(API + path);
+        if (!r.ok) {
+          let m = ""; try { m = (await r.json()).message || ""; } catch {}
+          throw new Error(m || `appview said ${r.status}`);
+        }
+        return r.json();
+      }
+
+      async function resolveUri(ref) {
+        let did = ref.actor;
+        if (!did.startsWith("did:")) did = (await api("com.atproto.identity.resolveHandle?handle=" + encodeURIComponent(did))).did;
+        return `at://${did}/app.bsky.feed.post/${ref.rkey}`;
+      }
+
+      // Load one image and shrink it straight into a small canvas, so the full-size decode can be
+      // freed. A thousand decoded ~1000px thumbnails is gigabytes; a thousand 'keep' canvases is not.
+      function loadOnce(src, keep) {
+        return new Promise((res) => {
+          const im = new Image();
+          im.crossOrigin = "anonymous"; // keeps the canvas exportable
+          im.onload = () => {
+            try {
+              const k = Math.min(1, keep / Math.max(im.naturalWidth, im.naturalHeight));
+              const c = document.createElement("canvas");
+              c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+              c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+              im.src = "";
+              res(c);
+            } catch { res(null); }
+          };
+          im.onerror = () => res(null);
+          im.src = src;
+        });
+      }
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      // Failures at this scale are almost always the CDN throttling a burst of requests, so a failed
+      // image is retried with backoff (alternating thumbnail / fullsize URLs), and whatever is still
+      // missing after a pass goes through another pass at lower concurrency until a pass recovers nothing.
+      async function loadImg(t, keep, tries) {
+        for (let a = 0; a < tries; a++) {
+          const c = await loadOnce(a % 2 && t.full && t.full !== t.src ? t.full : t.src, keep);
+          if (c) return c;
+          await sleep(400 * 2 ** a + Math.random() * 300);
+        }
+        return null;
+      }
+      async function loadAll(tiles, keep, onProgress) {
+        const imgs = new Array(tiles.length).fill(null);
+        let pending = tiles.map((_, i) => i), conc = 8, idle = 0, pass = 0;
+        while (pending.length && idle < 3) {
+          const before = pending.length;
+          let cursor = 0, done = 0;
+          const workers = Array.from({ length: conc }, async () => {
+            while (cursor < pending.length) {
+              const i = pending[cursor++];
+              imgs[i] = await loadImg(tiles[i], keep, pass ? 4 : 3);
+              onProgress(++done, pending.length, pass);
+            }
+          });
+          await Promise.all(workers);
+          pending = pending.filter((i) => !imgs[i]);
+          idle = pending.length < before ? 0 : idle + 1;
+          conc = Math.max(2, conc >> 1); pass++;
+          if (pending.length) await sleep(1500);
+        }
+        return imgs;
+      }
+
+      $("form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const ref = parsePostRef($("url").value);
+        if (!ref) return status("that doesn't look like a bsky.app post link or at:// uri", true);
+        $("go").disabled = true; $("result").hidden = true; loaded = null;
+        try {
+          status("finding the thread…");
+          const uri = await resolveUri(ref);
+          const t = await api(`app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=${MAX_DEPTH}&parentHeight=${MAX_PARENTS}`);
+          if (!t.thread || !t.thread.post) return status("that post is blocked, deleted or not visible", true);
+          // The appview prunes replies below ~10 levels. Re-fetch from every pruned node
+          // until none are left, so long self-reply chains come back whole.
+          const extras = [], seen = new Set();
+          let queue = truncatedUris(t.thread);
+          while (queue.length) {
+            const batch = queue.filter((u) => !seen.has(u));
+            batch.forEach((u) => seen.add(u));
+            queue = [];
+            for (let i = 0; i < batch.length; i += 6) {
+              const subs = await Promise.all(batch.slice(i, i + 6).map((u) =>
+                api(`app.bsky.feed.getPostThread?uri=${encodeURIComponent(u)}&depth=${MAX_DEPTH}&parentHeight=0`).catch(() => null)));
+              for (const s of subs) if (s && s.thread && s.thread.post) { extras.push(s.thread); queue.push(...truncatedUris(s.thread)); }
+              status(`walking the thread… ${extras.length} branches`);
+            }
+          }
+          const { tiles, postCount } = collectTiles(t.thread, extras);
+          if (!tiles.length) return status(`no images in these ${postCount} posts`, true);
+          let rootDid = t.thread.post.author.did, p = t.thread;
+          while (p.parent && p.parent.post) p = p.parent;
+          rootDid = p.post.author.did;
+          status(`${tiles.length} images in ${postCount} posts — loading…`);
+          // Long edge kept per image, sized to what the finished grid can actually show: the canvas
+          // area cap divided across the tiles (slider tops out at 800, small threads keep full 800).
+          const keep = tiles.length <= 100 ? 800 : Math.max(128, Math.min(400, Math.ceil(Math.sqrt(MAX_PIXELS / tiles.length))));
+          const imgs = await loadAll(tiles, keep, (d, n, pass) =>
+            status(`loading images… ${d}/${n}${pass ? ` (retry pass ${pass})` : ""}`));
+          if (!imgs.some(Boolean)) return status(`found ${tiles.length} images but none of them would load — try again`, true);
+          loaded = { tiles, imgs, rootDid, threadUrl: postUrl(uri, ref.actor), postCount };
+          $("result").hidden = false;
+          draw();
+        } catch (err) {
+          status(err.message || String(err), true);
+        } finally {
+          $("go").disabled = false;
+        }
+      });
+
+      function selected() {
+        const { tiles, imgs, rootDid } = loaded;
+        const out = [];
+        tiles.forEach((t, i) => {
+          if (!imgs[i]) return;
+          if ($("op").checked && t.did !== rootDid) return;
+          out.push({ t, im: imgs[i] });
+        });
+        return out;
+      }
+
+      const shareText = () => `every image in this thread, tiled (${loaded.count}) — ${loaded.threadUrl}\nvia https://threadtiles.bisks.net`;
+
+      function draw() {
+        if (!loaded) return;
+        const items = selected();
+        const cv = $("board");
+        if (!items.length) { cv.width = cv.height = 1; return status("no images from the original poster — untick that box to see everyone's", true); }
+        const gap = +$("gap").value, crop = $("crop").checked;
+        const { cols, rows } = gridDims(items.length, 1.3);
+        const tile = fitTile(cols, rows, gap, +$("size").value, MAX_EDGE, MAX_PIXELS);
+        cv.width = cols * tile + gap * (cols + 1);
+        cv.height = rows * tile + gap * (rows + 1);
+        const g = cv.getContext("2d");
+        g.fillStyle = "#0c0c0f"; g.fillRect(0, 0, cv.width, cv.height);
+        items.forEach(({ im }, i) => {
+          const x = gap + (i % cols) * (tile + gap), y = gap + Math.floor(i / cols) * (tile + gap);
+          const iw = im.width, ih = im.height;
+          if (crop) {
+            const s = Math.min(iw, ih);
+            g.drawImage(im, (iw - s) / 2, (ih - s) / 2, s, s, x, y, tile, tile);
+          } else {
+            const k = Math.min(tile / iw, tile / ih);
+            g.drawImage(im, x + (tile - iw * k) / 2, y + (tile - ih * k) / 2, iw * k, ih * k);
+          }
+        });
+        const failed = loaded.tiles.length - loaded.imgs.filter(Boolean).length;
+        status(`${items.length} images from ${loaded.postCount} posts · ${cv.width}×${cv.height}px${failed ? ` · ${failed} failed to load` : ""}`);
+        $("list").replaceChildren(...items.map(({ t }, i) => {
+          const a = document.createElement("a");
+          a.href = postUrl(t.uri, t.handle); a.target = "_blank"; a.rel = "noopener";
+          a.textContent = `${i + 1}. @${t.handle}${t.video ? " (video)" : ""}${t.alt ? " — " + t.alt : ""}`;
+          return a;
+        }));
+        loaded.count = items.length;
+        $("intent").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(shareText());
+      }
+
+      for (const id of ["size", "gap", "crop", "op"]) $(id).addEventListener("input", draw);
+
+      function blob() {
+        return new Promise((res, rej) => {
+          try { $("board").toBlob((b) => (b ? res(b) : rej(new Error("couldn't export the canvas"))), "image/png"); }
+          catch (e) { rej(e); }
+        });
+      }
+      $("dl").addEventListener("click", async () => {
+        try {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await blob()); a.download = "threadtiles.png"; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        } catch (e) { status("export failed: " + e.message, true); }
+      });
+      // Share = the image plus the text, together. Where the browser can't share files (most desktops),
+      // the image goes to the clipboard and the compose window opens so it can be pasted in.
+      $("shareBtn").addEventListener("click", async () => {
+        try {
+          const b = await blob();
+          const f = new File([b], "threadtiles.png", { type: "image/png" });
+          const text = shareText();
+          if (navigator.canShare && navigator.canShare({ files: [f] })) {
+            await navigator.share({ files: [f], text });
+          } else if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": b })]);
+            status("image copied — paste it into the post that just opened");
+            window.open("https://bsky.app/intent/compose?text=" + encodeURIComponent(text), "_blank", "noopener");
+          } else {
+            $("dl").click();
+            status("saved the png — attach it to your post");
+            window.open("https://bsky.app/intent/compose?text=" + encodeURIComponent(text), "_blank", "noopener");
+          }
+        } catch (e) { if (e.name !== "AbortError") status("share failed: " + e.message, true); }
+      });
+
+      // Deep link: ?u=<thread url> runs on load.
+      const pre = new URLSearchParams(location.search).get("u");
+      if (pre) { $("url").value = pre; $("form").requestSubmit(); }
+    </script>
+  <script src="lib/visits.js" data-site="threadtiles" data-into="footer"></script>
+  </body>
+</html>
