@@ -15,7 +15,9 @@
 //    Splitting the sites across hosts means a push redeploys one group, and a
 //    bad host deploy reaches only its own group.
 //
-// 2. Everything else: a "nothing here" page with a 404.
+// 2. Everything else: a "nothing here" page with a 404. The manifest is
+//    bundled at deploy time, so a hosted site added to sites.json 404s here
+//    until fallback itself redeploys (noaiever, 2026-11-26).
 //
 // Real sites with their own Worker never reach this: Cloudflare matches the
 // most specific route first, so `trigrams.bisks.net/*` goes straight to
