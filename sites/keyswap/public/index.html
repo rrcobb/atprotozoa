@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>keyswap — end-to-end encrypted messages, keys swapped by QR code</title>
+<meta name="description" content="Meet in person, scan each other's QR codes, then send end-to-end encrypted messages over any channel you like. No server, no account; keys never leave your devices." />
+<meta property="og:title" content="keyswap — e2e messages, keys swapped by QR code" />
+<meta property="og:description" content="Scan a friend's phone to swap keys, then send encrypted messages over any channel — even ones you don't trust. No server, no account." />
+<meta property="og:url" content="https://keyswap.bisks.net/" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://keyswap.bisks.net/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="keyswap: two phones swapping QR codes, then an encrypted message." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="keyswap — e2e messages, keys swapped by QR code" />
+<meta name="twitter:description" content="Scan a friend's phone to swap keys, then send encrypted messages over any channel. No server, no account." />
+<meta name="twitter:image" content="https://keyswap.bisks.net/og.png" />
+<style>
+  :root { color-scheme: dark; --bg:#0a0f0c; --panel:#0f1712; --border:#24382c; --fg:#e8f3ec; --dim:#8ba796; --accent:#7ee787; --warn:#ffd166; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 ui-monospace, "JetBrains Mono", Menlo, monospace; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 28px; letter-spacing: -.5px; }
+  h1 em { color: var(--accent); font-style: normal; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 0 0 10px; }
+  .sub { color: var(--dim); margin: 0 0 20px; }
+  section { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  input, textarea, button { font: inherit; color: var(--fg); background: #0a120d; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  textarea { width: 100%; resize: vertical; min-height: 70px; }
+  input { width: 100%; }
+  button { cursor: pointer; background: #14241a; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #04120a; border-color: var(--accent); font-weight: 700; }
+  button.danger { color: var(--bad); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .row > input { flex: 1; min-width: 140px; }
+  .qrbox { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  canvas { background: #fff; border-radius: 8px; width: 220px; height: 220px; image-rendering: pixelated; }
+  .qrnote { flex: 1; min-width: 200px; color: var(--dim); font-size: 14px; }
+  video { width: 100%; max-width: 360px; border-radius: 10px; background: #000; }
+  .contacts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .contacts button.sel { border-color: var(--accent); color: var(--accent); }
+  .safety { font-size: 20px; letter-spacing: 1px; color: var(--warn); margin: 6px 0; word-break: break-word; }
+  .log { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  .msg { padding: 8px 10px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .msg.in { background: #16261c; align-self: flex-start; }
+  .msg.out { background: #1c2a14; align-self: flex-end; border: 1px solid #2b4026; }
+  .msg small { display: block; color: var(--dim); font-size: 11px; }
+  .blob { word-break: break-all; font-size: 12px; color: var(--dim); background: #070c09; border: 1px dashed var(--border); border-radius: 8px; padding: 8px; margin-top: 8px; max-height: 120px; overflow: auto; }
+  .status { min-height: 1.4em; font-size: 14px; margin-top: 8px; }
+  .status.err { color: var(--bad); } .status.ok { color: var(--accent); }
+  details { color: var(--dim); font-size: 14px; }
+  details p { margin: 8px 0; }
+  a { color: var(--accent); }
+  footer { color: var(--dim); font-size: 13px; text-align: center; margin-top: 24px; display: flex; flex-direction: column; gap: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>key<em>swap</em></h1>
+  <p class="sub">Meet up, scan each other's phones, then talk over any channel — even ones you don't trust. End-to-end encrypted, no server, no account.</p>
+
+  <section id="me-card">
+    <h2>1 · your code</h2>
+    <div class="qrbox">
+      <canvas id="my-qr" width="220" height="220"></canvas>
+      <div class="qrnote">
+        <label for="my-name">your name (what your contacts will see)</label>
+        <input id="my-name" maxlength="20" placeholder="e.g. rob" autocomplete="off" />
+        <div class="row">
+          <button id="copy-key">copy my key link</button>
+        </div>
+        <p>Have the other person scan this with their camera, or read the link to them. It's a public key — safe to show anyone.</p>
+        <div class="status" id="me-status"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="add-card">
+    <h2>2 · add someone</h2>
+    <div class="row" style="margin-top:0">
+      <button id="scan-btn" class="primary">scan their QR with camera</button>
+      <button id="photo-btn">…or pick a photo of it</button>
+      <input type="file" id="photo-file" accept="image/*" hidden />
+    </div>
+    <video id="scan-video" playsinline muted hidden></video>
+    <div class="row">
+      <input id="paste-key" placeholder="or paste their key link / code" autocomplete="off" />
+      <button id="add-btn">add</button>
+    </div>
+    <div class="status" id="add-status"></div>
+    <p class="qrnote">They need to add you too — keys are exchanged both ways, so scan each other.</p>
+  </section>
+
+  <section id="chat-card" hidden>
+    <h2>3 · talk</h2>
+    <div class="contacts" id="contacts"></div>
+    <div id="chat" hidden>
+      <div class="safety" id="safety"></div>
+      <div class="qrnote">Safety number: read it aloud (or compare screens). If it matches on both phones, nobody swapped keys in the middle.
+        <label><input type="checkbox" id="verified" style="width:auto" /> we matched</label></div>
+      <div class="log" id="log"></div>
+      <textarea id="compose" placeholder="write a message…"></textarea>
+      <div class="row">
+        <button id="encrypt-btn" class="primary">encrypt</button>
+        <button id="forget-btn" class="danger">remove contact</button>
+      </div>
+      <div id="out" hidden>
+        <div class="blob" id="out-blob"></div>
+        <div class="row">
+          <button id="copy-msg">copy message</button>
+          <button id="copy-msg-link">copy as link</button>
+        </div>
+        <div class="qrbox" style="margin-top:10px"><canvas id="msg-qr" width="220" height="220" hidden></canvas></div>
+        <p class="qrnote">Send that text over anything — DMs, email, a group chat, a sticky note. Only they can read it.</p>
+      </div>
+      <h2 style="margin-top:18px">got one back?</h2>
+      <textarea id="incoming" placeholder="paste the encrypted message here"></textarea>
+      <div class="row"><button id="decrypt-btn">decrypt</button></div>
+    </div>
+    <div class="status" id="chat-status"></div>
+  </section>
+
+  <section>
+    <h2>how this works</h2>
+    <details>
+      <summary>the crypto, briefly</summary>
+      <p>Your browser makes a P-256 key pair and keeps the private half in this browser's localStorage. Scanning someone's QR gives you their public key; ECDH + HKDF turn the two keys into a pair of symmetric hash chains, one per direction. Each message uses a fresh AES-256-GCM key ratcheted from the chain, then the old key is gone, so a stolen device can't read past messages that were already opened. Messages are padded to 32-byte steps and can arrive out of order.</p>
+      <p>The QR scan is the whole trust anchor: no server, directory or certificate authority is involved, so there's nothing to break if public-key infrastructure gets rough. The messages themselves are only ciphertext text, so any channel works. If you can't scan in person, compare the safety number over a call.</p>
+      <p>Honest limits: this is an experiment, not audited. The private key sits unencrypted in localStorage, so clearing site data or losing the device loses your contacts. The key exchange uses P-256, which is the part a quantum computer would break; the symmetric layer would survive.</p>
+    </details>
+    <div class="row"><button id="wipe" class="danger">burn everything on this device</button></div>
+  </section>
+
+  <footer>
+    <span><a href="https://rateyourbuild.bisks.net/site/keyswap">rate this on rateyourbuild →</a></span>
+    <span>November is <a href="https://nanofomo.bisks.net/">#NaNoFoMo</a>: pledge not to foom →</span>
+    <span><a id="share" href="#" target="_blank" rel="noopener">tell a friend on Bluesky</a></span>
+  </footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
