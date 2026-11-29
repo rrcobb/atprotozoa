@@ -201,6 +201,21 @@ site instead of forking it. Neither is what the asker asked for.
   rather than a change of character. When in doubt, fork — a spare site is
   cheap and nobody loses anything.
 
+## Never say "already built" from the source tree alone
+
+A site existing under `sites/<name>/` only means an earlier run committed it.
+It does not mean it is live: the deploy runs after the push and can lag or fail.
+blockquorum was announced as "Already built" on a re-run while
+`blockquorum.bisks.net` still answered 404 (2026-11-29), and the asker
+reasonably read that as the bot claiming work it hadn't done.
+
+Before a `BUILD_NOTE` says a site is already built, `curl -s -o /dev/null -w
+'%{http_code}' https://<name>.bisks.net/`. A 200 means live, so say so. A 404
+or error means the site is committed but not serving, so say exactly that ("it's
+in the repo but not live yet, deploy may be pending or failed") and, if the
+source looks broken, fix it. `.buildthis.json` in a site dir records a prior
+build, not a successful deploy.
+
 ## Declines
 
 A refusal is a real outcome, and it needs to survive the run. You have no
