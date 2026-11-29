@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wallofshame — lessons learned at bisks.net</title>
+<meta name="description" content="Every bisks.net outage, what broke, and what we learned. Six nines is 31 seconds of downtime a year.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://wallofshame.bisks.net/">
+<meta property="og:title" content="wallofshame — lessons learned at bisks.net">
+<meta property="og:description" content="Every outage, what broke, what we learned. Six nines is 31 seconds a year.">
+<meta name="twitter:card" content="summary">
+<style>
+:root{--ink:#111;--muted:#6b6b6b;--faint:#e4e4e4;--accent:#1a5fd0;--bad:#c0392b;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--mono);font-size:15px;line-height:1.6;color:var(--ink);background:#fff}
+.wrap{max-width:680px;margin:0 auto;padding:3rem 1.25rem 5rem}
+h1{font-size:1.05rem;margin:0}
+.intro{color:var(--muted);font-size:.9rem;max-width:62ch}
+h2{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:2.5rem 0 1rem}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.calc{border:1px solid var(--faint);padding:1rem;display:grid;gap:.6rem}
+.calc label{font-size:.8rem;color:var(--muted)}
+.calc input{font:inherit;padding:.3rem .5rem;width:7rem;border:1px solid var(--faint)}
+.calc select{font:inherit;padding:.3rem}
+#verdict{font-weight:600}
+#verdict.bad{color:var(--bad)}
+.inc{border-top:1px solid var(--faint);padding:1.2rem 0}
+.inc:last-child{border-bottom:1px solid var(--faint)}
+.inc .d{font-size:.75rem;color:var(--bad)}
+.inc h3{font-size:.95rem;margin:.1rem 0 .5rem}
+.inc dl{margin:0}.inc dt{font-size:.7rem;text-transform:uppercase;color:var(--muted);margin-top:.5rem}
+.inc dd{margin:0}
+footer{margin-top:3rem;font-size:.8rem;color:var(--muted)}
+footer a{margin-right:1rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>wall<span id="s">o</span>fshame <span style="color:var(--muted);font-weight:400">/ lessons learned</span></h1>
+<p class="intro">Every time bisks.net went down, written down: what broke, what it cost, what to do differently. Six nines (99.9999%) allows about 31.5 seconds of downtime a year. Try it below.</p>
+
+<h2>nines calculator</h2>
+<form class="calc" id="calc">
+  <div><label for="dt">downtime</label><br>
+    <input id="dt" type="number" min="0" step="any" value="3">
+    <select id="unit"><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option><option value="1">seconds</option></select>
+  </div>
+  <div><label for="win">over</label><br>
+    <select id="win"><option value="365">a year</option><option value="30">30 days</option></select>
+  </div>
+  <div id="out"></div>
+  <div id="verdict"></div>
+</form>
+
+<h2>the wall</h2>
+<div id="list"><p class="intro">loading…</p></div>
+
+<footer>
+  <a href="https://rateyourbuild.bisks.net/site/wallofshame">rate this on rateyourbuild →</a>
+  <a href="https://nanofomo.bisks.net/">November is #NaNoFoMo: pledge not to foom →</a>
+  <a id="share" href="#">post to bluesky</a>
+</footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const YEAR = 365 * 86400;
+function calc() {
+  const secs = Math.max(0, parseFloat($("dt").value) || 0) * Number($("unit").value);
+  const window = Number($("win").value) * 86400;
+  const avail = Math.max(0, 1 - secs / window);
+  const pct = (avail * 100).toFixed(avail > 0.99 ? 5 : 2);
+  const nines = secs <= 0 ? Infinity : -Math.log10(secs / window);
+  const budget = YEAR * 1e-6;
+  $("out").textContent = `availability ${pct}% — ${nines === Infinity ? "perfect" : Math.max(0, nines).toFixed(2) + " nines"}`;
+  const v = $("verdict");
+  const six = secs <= window * 1e-6;
+  v.textContent = six ? "six nines. suspicious." : `six nines over this window allows ${(window * 1e-6).toFixed(1)}s. you used ${secs.toFixed(0)}s.`;
+  v.className = six ? "" : "bad";
+  return { pct, secs, budget };
+}
+$("calc").addEventListener("input", calc);
+$("calc").addEventListener("submit", e => e.preventDefault());
+calc();
+$("share").addEventListener("click", e => {
+  e.preventDefault();
+  const t = "bisks.net will never make six nines (31.5 s of downtime a year). The wall of shame: https://wallofshame.bisks.net/";
+  window.open("https://bsky.app/intent/compose?text=" + encodeURIComponent(t), "_blank", "noopener");
+});
+fetch("data/incidents.json").then(r => r.json()).then(items => {
+  const list = $("list");
+  list.textContent = "";
+  for (const i of items) {
+    const el = document.createElement("div");
+    el.className = "inc";
+    const d = document.createElement("div"); d.className = "d"; d.textContent = i.date;
+    const h = document.createElement("h3"); h.textContent = i.title;
+    const dl = document.createElement("dl");
+    for (const [k, l] of [["impact","what it cost"],["cause","what broke"],["lesson","lesson"],["duration","duration"]]) {
+      const dt = document.createElement("dt"); dt.textContent = l;
+      const dd = document.createElement("dd"); dd.textContent = i[k];
+      dl.append(dt, dd);
+    }
+    el.append(d, h, dl);
+    list.append(el);
+  }
+}).catch(() => { $("list").textContent = "couldn't load the incident list."; });
+</script>
+</body>
+</html>
