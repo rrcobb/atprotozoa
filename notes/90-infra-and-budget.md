@@ -80,6 +80,12 @@ The two scripts deploy differently, which is easy to get wrong:
 - **`box-poll.sh` does NOT.** It's the long-running systemd unit; the running
   process keeps its old copy until `sudo systemctl restart buildthis-poll`.
   Pushing is not enough.
+- **`/etc/buildthis/env` is re-read on every poll pass**, so a rotated secret
+  reaches the next job with no restart. Until 2026-11-29 `box-poll.sh` read it
+  only at startup and every job inherited those values: `BUILDER_PAT` was
+  rotated on 11-25, the running process kept the revoked one, and every push
+  failed with `Authentication failed` for four days. 61 commits piled up on the
+  box, and the bot replied "already live" for sites that weren't.
 
 **Restart only when no build is in flight.** The unit runs with systemd's default
 `KillMode=control-group` and `TimeoutStopUSec=30s`, so a restart SIGTERMs every

@@ -54,6 +54,12 @@ done
 while true; do
   WORKED=0
 
+  # Re-read the env file every pass, so a rotated secret reaches the next job
+  # without a service restart. Every job script inherits its secrets from this
+  # process; reading the file only at startup kept a revoked BUILDER_PAT in use
+  # for four days after the file had a new one (2026-11-25 to 11-29).
+  set -a; . "$ENV_FILE"; set +a
+
   # Builds come first, always. The box runs one job at a time, so another bot's
   # job claimed while a build is queued puts that build behind it.
   #
