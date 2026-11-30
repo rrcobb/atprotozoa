@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Hamster Feed — following + popular with friends, hosted in a bedroom</title>
+<meta name="description" content="A real, subscribable Bluesky feed: your Following blended with posts your friends reposted. Hosted on a Raspberry Pi in a bedroom. Powered by one hamster." />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Hamster Feed" />
+<meta property="og:description" content="your Following + Popular with Friends, in one feed. served from a Raspberry Pi in a bedroom, powered by a hamster wheel." />
+<meta property="og:image" content="https://hamsterfeed.bisks.net/og.png" />
+<meta property="og:url" content="https://hamsterfeed.bisks.net/" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Hamster Feed" />
+<meta name="twitter:description" content="your Following + Popular with Friends, powered by a hamster wheel." />
+<meta name="twitter:image" content="https://hamsterfeed.bisks.net/og.png" />
+
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0d;
+    --panel: #141418;
+    --border: rgba(255,255,255,0.12);
+    --text: #f2f2f2;
+    --dim: #9a9aa2;
+    --accent: #f9a8d4;
+    --in-net: #86efac;
+    --out-net: #fca5a5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 3rem 1.25rem 5rem;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 0.35rem;
+    letter-spacing: -0.02em;
+  }
+  .tagline {
+    color: var(--dim);
+    margin: 0 0 2rem;
+  }
+  a { color: var(--accent); }
+  section {
+    margin-bottom: 2.25rem;
+  }
+  h2 {
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--dim);
+    margin: 0 0 0.75rem;
+  }
+  p { margin: 0 0 0.9rem; }
+  code {
+    background: rgba(255,255,255,0.08);
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    font-size: 0.92em;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.1rem 1.2rem;
+  }
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .pipeline li {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.85rem;
+  }
+  .pipeline li::after {
+    content: "→";
+    margin-left: 0.6rem;
+    color: var(--dim);
+  }
+  .pipeline li:last-child::after { content: ""; margin: 0; }
+
+  .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 180px;
+    background: #0f0f12;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.6rem 0.75rem;
+    border-radius: 8px;
+    font: inherit;
+  }
+  button {
+    background: var(--accent);
+    color: #051018;
+    border: none;
+    padding: 0.6rem 1rem;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-weight: 600;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .status { color: var(--dim); font-size: 0.9rem; margin-top: 0.6rem; min-height: 1.2em; }
+  .status.err { color: var(--out-net); }
+  .status.ok { color: var(--in-net); }
+
+  #preview-list { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1rem; }
+  .post {
+    display: flex;
+    gap: 0.7rem;
+    padding: 0.7rem 0.8rem;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .post img.avatar {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(255,255,255,0.1); flex: none; object-fit: cover;
+  }
+  .post .body { min-width: 0; flex: 1; }
+  .post .who { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap; }
+  .post .name { font-weight: 700; }
+  .post .handle { color: var(--dim); font-size: 0.85em; }
+  .post .badge {
+    font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 0.1em 0.5em; border-radius: 999px; border: 1px solid var(--border);
+  }
+  .post .badge.in { color: var(--in-net); border-color: var(--in-net); }
+  .post .badge.out { color: var(--out-net); border-color: var(--out-net); }
+  .post .text { margin: 0.25rem 0 0.35rem; white-space: pre-wrap; word-break: break-word; }
+  .post .stats { color: var(--dim); font-size: 0.82rem; }
+  .post a.permalink { color: inherit; text-decoration: none; }
+  .post a.permalink:hover .text { text-decoration: underline; }
+
+  footer {
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    color: var(--dim);
+    font-size: 0.85rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+  }
+  footer a { color: var(--dim); }
+  footer a:hover { color: var(--accent); }
+  .pi {
+    background: #0f3d22; border: 2px solid #1c7a45; border-radius: 12px; padding: 1rem 1.2rem;
+    color: #c8f7d8; position: relative;
+  }
+  .pi h2 { color: #7be3a0; }
+  .pi .specs { display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 1rem; margin: 0; }
+  .pi dt { color: #7be3a0; }
+  .pi dd { margin: 0; }
+  .led { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ef4444; margin-right: 6px; animation: blink 1.1s steps(2) infinite; }
+  .led.g { background: #22c55e; animation-duration: 0.37s; }
+  @keyframes blink { 50% { opacity: 0.15; } }
+  .wheel { font-size: 1.6rem; display: inline-block; animation: spin 1.4s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .wheel.paused { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) { .led, .wheel { animation: none; } }
+  .badge.fol { color: var(--in-net); border-color: var(--in-net); }
+  .badge.pop { color: var(--accent); border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hamster Feed<span id="secret-cee" style="cursor:pointer">.</span></h1>
+  <p class="tagline">your <em>Following</em> and <em>Popular with Friends</em>, in one feed.
+    hosted in a bedroom. powered by a hamster. 🐹</p>
+
+  <section class="pi">
+    <h2>server room (bedroom)</h2>
+    <dl class="specs">
+      <dt>host</dt><dd>raspberrypi (a Pi 3B, dusty, on the dresser)</dd>
+      <dt>power</dt><dd><span class="wheel" id="wheel">🛞</span> one (1) hamster, <span id="rpm">~38</span> rpm</dd>
+      <dt>uptime</dt><dd id="uptime">until he naps</dd>
+      <dt>lights</dt><dd><span class="led"></span><span class="led g"></span> blinking, so probably fine</dd>
+      <dt>cooling</dt><dd>the window, slightly open</dd>
+      <dt>price</dt><dd>$0/mo. the hamster works for seeds.</dd>
+    </dl>
+  </section>
+  <br />
+
+  <section class="card">
+    <h2>what this actually is</h2>
+    <p>A genuine feed generator. Every time Bluesky asks for a page, the Pi
+      (hamster permitting) reads the accounts you follow and blends two pools:</p>
+    <ol class="pipeline">
+      <li>Following: newest posts from people you follow</li>
+      <li>Popular with Friends: posts your follows reposted, ranked by how many of them did</li>
+    </ol>
+    <p style="margin-top:0.9rem">A feed generator can't read your real Following timeline or
+      Bluesky's own Popular with Friends feed on your behalf, so both halves are rebuilt
+      from public data over your follow graph: a stable sample of up to 40 of your
+      follows (a Cloudflare subrequest limit, not a hamster limit), their last dozen posts
+      and reposts, merged roughly 60/40. Nothing is stored; each page is computed fresh.</p>
+  </section>
+
+  <section class="card">
+    <h2>subscribe</h2>
+    <p class="status" id="signin-status">not signed in — showing the anonymous preview (trending posts).</p>
+    <div class="row">
+      <input type="text" id="signin-handle" placeholder="your.bsky.social — preview it personalized" autocomplete="off" />
+      <button id="signin-btn">sign in</button>
+    </div>
+    <div id="signed-in-row" class="row" style="display:none; margin-top:0.6rem;">
+      <span class="status ok" id="signed-in-as"></span>
+      <button class="secondary" id="publish-btn">publish Hamster Feed to your account</button>
+      <button class="secondary" id="signout-btn">sign out</button>
+    </div>
+    <p class="status" id="publish-status"></p>
+    <p style="color:var(--dim);font-size:0.85rem">Publishing writes one feed-generator record to your own
+      account (that's the only permission asked); then open it in Bluesky and pin it.</p>
+    <div id="preview-list"></div>
+    <div class="row" style="margin-top:0.9rem">
+      <button class="secondary" id="load-more-btn">load more</button>
+      <span class="status" id="preview-status">loading…</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>the fine print</h2>
+    <p>The requester's DID is read off the unverified JWT Bluesky sends; every input and output
+      is public data, so a forged one only gets you someone else's public ranking. The code is one
+      file: <a href="https://github.com/rrcobb/atprotozoa/blob/main/sites/hamsterfeed/src/index.ts" target="_blank" rel="noopener">sites/hamsterfeed/src/index.ts</a>.
+      It does not, in fact, run on a Raspberry Pi. The hamster is a bit.</p>
+  </section>
+
+  <footer>
+    <a href="https://bsky.app/intent/compose?text=Hamster%20Feed%3A%20my%20Following%20%2B%20Popular%20with%20Friends%2C%20in%20one%20feed%2C%20hosted%20on%20a%20Raspberry%20Pi%20in%20a%20bedroom%20and%20powered%20by%20a%20hamster%20%E2%80%94%20https%3A%2F%2Fhamsterfeed.bisks.net%2F" target="_blank" rel="noopener">share on bluesky</a>
+    <a href="https://github.com/rrcobb/atprotozoa/blob/main/sites/hamsterfeed/src/index.ts" target="_blank" rel="noopener">this site's own source</a>
+    <a href="https://rateyourbuild.bisks.net/site/hamsterfeed">rate this on rateyourbuild →</a>
+    <a href="https://nanofomo.bisks.net/">November is #NaNoFoMo: pledge not to foom →</a>
+    <a href="https://bisks.net">bisks.net</a>
+  </footer>
+</main>
+
+<script src="/lib/handle-typeahead.js"></script>
+<script type="module">
+  import { login, completeLoginIfCallback, getSession, clearSession, resolveHandle } from "/lib/oauth.js";
+  import { publishFeedGenerator } from "/lib/publish.js";
+
+  const els = {
+    signinHandle: document.getElementById("signin-handle"),
+    signinBtn: document.getElementById("signin-btn"),
+    signinStatus: document.getElementById("signin-status"),
+    signedInRow: document.getElementById("signed-in-row"),
+    signedInAs: document.getElementById("signed-in-as"),
+    publishBtn: document.getElementById("publish-btn"),
+    publishStatus: document.getElementById("publish-status"),
+    signoutBtn: document.getElementById("signout-btn"),
+    previewList: document.getElementById("preview-list"),
+    previewStatus: document.getElementById("preview-status"),
+    loadMoreBtn: document.getElementById("load-more-btn"),
+  };
+
+  attachHandleTypeahead(els.signinHandle);
+
+  // Secret handle-prefill (standing order, 2026-08-28): one character in the
+  // H1, no visual tell, fills the self-identifying handle input.
+  document.getElementById("secret-cee").addEventListener("click", () => {
+    els.signinHandle.value = "@cee.wtf";
+    els.signinHandle.dispatchEvent(new Event("input", { bubbles: true }));
+    els.signinHandle.dispatchEvent(new Event("change", { bubbles: true }));
+    els.signinHandle.focus();
+  });
+
+  let session = null;
+  let cursor = undefined;
+
+  async function refreshSigninUI() {
+    session = await getSession();
+    if (session) {
+      els.signinStatus.style.display = "none";
+      els.signinBtn.style.display = "none";
+      els.signinHandle.style.display = "none";
+      els.signedInRow.style.display = "flex";
+      els.signedInAs.textContent = `signed in as @${session.handle}`;
+    } else {
+      els.signinStatus.style.display = "";
+      els.signinStatus.textContent = "not signed in — showing the anonymous preview (trending posts).";
+      els.signedInRow.style.display = "none";
+    }
+  }
+
+  els.signinBtn.addEventListener("click", async () => {
+    const handle = els.signinHandle.value.trim().replace(/^@/, "");
+    if (!handle) return;
+    els.signinBtn.disabled = true;
+    els.signinStatus.className = "status";
+    els.signinStatus.textContent = "redirecting to your PDS…";
+    try {
+      await login(handle);
+    } catch (err) {
+      els.signinBtn.disabled = false;
+      els.signinStatus.className = "status err";
+      els.signinStatus.textContent = err.message || String(err);
+    }
+  });
+
+  els.signoutBtn.addEventListener("click", async () => {
+    await clearSession();
+    await refreshSigninUI();
+    cursor = undefined;
+    followedCache = null;
+    loadPreview(true);
+  });
+
+  els.publishBtn.addEventListener("click", async () => {
+    if (!session) return;
+    els.publishBtn.disabled = true;
+    els.publishStatus.className = "status";
+    els.publishStatus.textContent = "publishing…";
+    try {
+      const result = await publishFeedGenerator(session);
+      els.publishStatus.className = "status ok";
+      const addUrl = `https://bsky.app/profile/${session.did}/feed/hamsterfeed`;
+      els.publishStatus.innerHTML = result.alreadyPublished
+        ? `already published — <a href="${addUrl}" target="_blank" rel="noopener">open it in Bluesky</a>`
+        : `published! <a href="${addUrl}" target="_blank" rel="noopener">open it in Bluesky</a> to add it to your feeds.`;
+    } catch (err) {
+      els.publishStatus.className = "status err";
+      els.publishStatus.textContent = err.message || String(err);
+    } finally {
+      els.publishBtn.disabled = false;
+    }
+  });
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  async function hydratePosts(uris) {
+    if (!uris.length) return [];
+    const out = [];
+    // getPosts takes at most 25 uris per call.
+    for (let i = 0; i < uris.length; i += 25) {
+      const batch = uris.slice(i, i + 25);
+      const qs = batch.map((u) => `uris=${encodeURIComponent(u)}`).join("&");
+      const res = await fetch(`https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?${qs}`);
+      if (!res.ok) continue;
+      const data = await res.json();
+      out.push(...(data.posts || []));
+    }
+    const byUri = new Map(out.map((p) => [p.uri, p]));
+    return uris.map((u) => byUri.get(u)).filter(Boolean);
+  }
+
+  function renderPost(post) {
+    const a = post.author || {};
+    const text = post.record?.text || "";
+    const url = `https://bsky.app/profile/${a.did}/post/${post.uri.split("/").pop()}`;
+    const div = document.createElement("div");
+    div.className = "post";
+    div.innerHTML = `
+      <img class="avatar" ${a.avatar ? `src="${escapeHtml(a.avatar)}"` : ""} alt="" onerror="this.style.visibility='hidden'" />
+      <div class="body">
+        <a class="permalink" href="${url}" target="_blank" rel="noopener">
+          <div class="who">
+            <span class="name">${escapeHtml(a.displayName || a.handle || "")}</span>
+            <span class="handle">@${escapeHtml(a.handle || "")}</span>
+          </div>
+          <div class="text">${escapeHtml(text)}</div>
+        </a>
+        <div class="stats">♥ ${post.likeCount || 0} · ⇄ ${post.repostCount || 0} · ↩ ${post.replyCount || 0}</div>
+      </div>`;
+    return div;
+  }
+
+  async function loadPreview(reset) {
+    if (reset) {
+      els.previewList.innerHTML = "";
+      cursor = undefined;
+    }
+    els.previewStatus.textContent = "loading…";
+    els.loadMoreBtn.disabled = true;
+    try {
+      const params = new URLSearchParams({ feed: "hamsterfeed", limit: "15" });
+      if (cursor) params.set("cursor", cursor);
+      if (session) params.set("did", session.did);
+      const res = await fetch(`/xrpc/app.bsky.feed.getFeedSkeleton?${params.toString()}`);
+      if (!res.ok) throw new Error(`skeleton fetch failed (${res.status})`);
+      const skeleton = await res.json();
+      cursor = skeleton.cursor;
+      const uris = (skeleton.feed || []).map((f) => f.post);
+      const posts = await hydratePosts(uris);
+      const inNetworkDids = session ? await followedDidsCache() : new Set();
+      for (const post of posts) {
+        const node = renderPost(post);
+        const badge = document.createElement("span");
+        const isIn = inNetworkDids.has(post.author?.did);
+        badge.className = `badge ${isIn ? "fol" : "pop"}`;
+        badge.textContent = isIn ? "following" : "popular w/ friends";
+        node.querySelector(".who").appendChild(badge);
+        els.previewList.appendChild(node);
+      }
+      els.previewStatus.textContent = posts.length
+        ? `${els.previewList.children.length} posts loaded`
+        : "no posts found (the hamster may be napping) — try signing in for a personalized feed.";
+      els.loadMoreBtn.style.display = cursor ? "" : "none";
+    } catch (err) {
+      els.previewStatus.textContent = err.message || String(err);
+    } finally {
+      els.loadMoreBtn.disabled = false;
+    }
+  }
+
+  let followedCache = null;
+  async function followedDidsCache() {
+    if (followedCache) return followedCache;
+    followedCache = new Set();
+    if (!session) return followedCache;
+    try {
+      let c;
+      for (let i = 0; i < 3; i++) {
+        const qs = new URLSearchParams({ actor: session.did, limit: "100" });
+        if (c) qs.set("cursor", c);
+        const res = await fetch(`https://public.api.bsky.app/xrpc/app.bsky.graph.getFollows?${qs.toString()}`);
+        if (!res.ok) break;
+        const data = await res.json();
+        for (const f of data.follows || []) followedCache.add(f.did);
+        if (!data.cursor) break;
+        c = data.cursor;
+      }
+    } catch {}
+    return followedCache;
+  }
+
+  els.loadMoreBtn.addEventListener("click", () => loadPreview(false));
+
+  // the hamster's rpm drifts; the wheel is decoration.
+  const rpmEl = document.getElementById("rpm");
+  setInterval(() => { rpmEl.textContent = "~" + (30 + Math.floor(Math.random() * 20)); }, 2500);
+
+  (async () => {
+    try {
+      const s = await completeLoginIfCallback();
+      if (s) session = s;
+    } catch (err) {
+      els.signinStatus.className = "status err";
+      els.signinStatus.textContent = err.message || String(err);
+    }
+    await refreshSigninUI();
+    loadPreview(true);
+  })();
+</script>
+</body>
+</html>
