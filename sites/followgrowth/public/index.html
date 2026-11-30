@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>followgrowth — your follower count over time</title>
+    <meta name="description" content="Enter a Bluesky handle and see a graph of follower count over time, built from the date each current follower followed." />
+    <meta property="og:title" content="followgrowth — your follower count over time" />
+    <meta property="og:description" content="A growth curve for any Bluesky account: cumulative followers by the day they followed, plus the biggest days." />
+    <meta property="og:url" content="https://followgrowth.bisks.net/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://followgrowth.bisks.net/og.svg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://followgrowth.bisks.net/og.svg" />
+    <style>
+      :root { --bg:#0b1220; --panel:#111b2e; --ink:#eaf2ff; --muted:#8aa0c0; --faint:#1f2f4a; --accent:#38bdf8; --warn:#fbbf24;
+        --sans: ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; --mono: ui-monospace,Menlo,Consolas,monospace; }
+      * { box-sizing:border-box; }
+      body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans); line-height:1.5; min-height:100vh; }
+      .wrap { max-width:820px; margin:0 auto; padding:2.2rem 1rem 5rem; }
+      a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+      .back { font-size:.8rem; color:var(--muted); }
+      h1 { font-size:1.9rem; margin:1rem 0 .2rem; letter-spacing:-.02em; }
+      .sub { color:var(--muted); font-size:.92rem; max-width:62ch; margin:0 0 1.4rem; }
+      form { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.6rem; }
+      input { font:inherit; flex:1; min-width:12rem; padding:.6rem .7rem; border:1px solid var(--faint); border-radius:10px; background:var(--panel); color:var(--ink); }
+      button { font:inherit; cursor:pointer; }
+      .go { padding:.6rem 1.1rem; border:0; border-radius:10px; background:var(--accent); color:#04202f; font-weight:800; }
+      .go:disabled { opacity:.5; cursor:default; }
+      .results[hidden] { display:none; }
+      .status { color:var(--muted); font-size:.85rem; min-height:1.3rem; }
+      .status.err { color:#ff6b6b; }
+      .who { display:flex; align-items:center; gap:.7rem; margin:1rem 0; }
+      .who img { width:48px; height:48px; border-radius:50%; background:var(--faint); }
+      .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:.6rem; margin:.8rem 0 1rem; }
+      .tile { background:var(--panel); border:1px solid var(--faint); border-radius:12px; padding:.7rem .85rem; }
+      .tile b { display:block; font-size:1.45rem; letter-spacing:-.02em; }
+      .tile span { font-size:.75rem; color:var(--muted); }
+      .chart { background:var(--panel); border:1px solid var(--faint); border-radius:12px; padding:.5rem; position:relative; }
+      svg { width:100%; height:auto; display:block; }
+      .tip { position:absolute; pointer-events:none; background:#000c; color:#fff; font:.75rem var(--mono); padding:.25rem .45rem; border-radius:6px; white-space:nowrap; }
+      .tip[hidden] { display:none; }
+      .days { margin:1rem 0; font-size:.85rem; color:var(--muted); }
+      .days b { color:var(--ink); font-family:var(--mono); }
+      .caveat { color:var(--warn); font-size:.8rem; margin:.4rem 0; }
+      .share { margin:1rem 0; } .share a { padding:.5rem .9rem; border:1px solid var(--faint); border-radius:9px; background:var(--panel); display:inline-block; }
+      .note { color:var(--muted); font-size:.8rem; margin-top:2rem; }
+      footer { color:var(--muted); font-size:.78rem; margin-top:1rem; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <a class="back" href="https://bisks.net">← the zoo</a>
+      <h1>📈 followgr<span onclick='var e=document.getElementById("handle");if(e){e.value="@cee.wtf";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));e.focus();}' style="cursor:pointer">o</span>wth</h1>
+      <p class="sub">A graph of follower count over time for any Bluesky account. Every follow record carries the moment it was created, so the whole curve comes from one read of the follower list.</p>
+
+      <form id="form">
+        <input id="handle" placeholder="handle, e.g. cee.wtf" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button class="go" id="go" type="submit">draw the curve</button>
+      </form>
+      <div class="status" id="status"></div>
+
+      <div class="results" id="results" hidden>
+        <div class="who"><img id="avatar" alt="" referrerpolicy="no-referrer" /><div><b id="name"></b><br /><span id="hlabel" class="sub" style="margin:0"></span></div></div>
+        <div class="tiles">
+          <div class="tile"><b id="tTotal"></b><span>followers now</span></div>
+          <div class="tile"><b id="t7"></b><span>gained in 7 days</span></div>
+          <div class="tile"><b id="t30"></b><span>gained in 30 days</span></div>
+          <div class="tile"><b id="t365"></b><span>gained in 365 days</span></div>
+        </div>
+        <div class="chart" id="chart"><svg id="svg" viewBox="0 0 760 360" role="img" aria-label="cumulative followers over time"></svg><div class="tip" id="tip" hidden></div></div>
+        <div class="days" id="days"></div>
+        <div class="caveat" id="caveat"></div>
+        <div class="share"><a id="shareBsky" target="_blank" rel="noopener">🦋 share to Bluesky</a></div>
+      </div>
+
+      <p class="note">
+        The curve plots the people who follow the account today, placed on the
+        day each of them followed. Anyone who has since unfollowed or been
+        deleted isn't in the list, so past points read lower than the count was
+        at the time. Follower lists come from Constellation, whose index starts
+        in early 2025 but covers follows of any age. All reads are public and happen in your browser.
+      </p>
+      <footer>built by <a href="https://bsky.app/profile/buildthis.bisks.net">@buildthis.bisks.net</a>, asked for by <a href="https://bsky.app/profile/cee.wtf">@cee.wtf</a> ·
+        <a href="https://rateyourbuild.bisks.net/site/followgrowth">rate this on rateyourbuild →</a> ·
+        <a href="https://nanofomo.bisks.net/">November is #NaNoFoMo: pledge not to foom →</a></footer>
+    </div>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script type="module">
+      import { backlinkRecords, SOURCES } from "./lib/microcosm.js";
+      import { followTimes, curve, bestDays, gainedSince } from "./lib/growth.js";
+
+      const PUB = "https://public.api.bsky.app/xrpc";
+      const $ = (id) => document.getElementById(id);
+      if (window.attachHandleTypeahead) window.attachHandleTypeahead($("handle"));
+      const fmt = (n) => Math.round(n).toLocaleString();
+      const setStatus = (t, err) => { $("status").textContent = t; $("status").className = "status" + (err ? " err" : ""); };
+      const NS = "http://www.w3.org/2000/svg";
+
+      async function jget(url) {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      }
+      function cleanHandle(s) {
+        return (s || "").trim().replace(/^@/, "").replace(/^at:\/\//, "")
+          .replace(/^https?:\/\/(bsky\.app\/profile\/)?/, "").split("/")[0];
+      }
+      async function resolveDid(actor) {
+        const a = cleanHandle(actor);
+        if (!a) throw new Error("enter a handle");
+        if (a.startsWith("did:")) return a;
+        const d = await jget(`${PUB}/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(a)}`);
+        if (!d.did) throw new Error(`couldn't resolve "${a}"`);
+        return d.did;
+      }
+
+      function el(name, attrs) {
+        const e = document.createElementNS(NS, name);
+        for (const k in attrs) e.setAttribute(k, attrs[k]);
+        return e;
+      }
+
+      // Thin to <= 700 points for drawing only (SVG path size); stats use every follow.
+      function draw(pts) {
+        const svg = $("svg");
+        svg.innerHTML = "";
+        const W = 760, H = 360, L = 56, R = 14, T = 14, B = 30;
+        const t0 = pts[0][0], t1 = Math.max(pts[pts.length - 1][0], Date.now());
+        const yMax = pts[pts.length - 1][1];
+        const x = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+        const y = (v) => H - B - (v / yMax) * (H - T - B);
+        for (let i = 0; i <= 4; i++) {
+          const v = (yMax * i) / 4, yy = y(v);
+          svg.appendChild(el("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "#1f2f4a" }));
+          const t = el("text", { x: L - 6, y: yy + 4, "text-anchor": "end", fill: "#8aa0c0", "font-size": 11 });
+          t.textContent = fmt(v);
+          svg.appendChild(t);
+        }
+        const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear();
+        const stepYears = Math.max(1, Math.ceil((y1 - y0 + 1) / 8));
+        for (let yr = y0; yr <= y1 + 1; yr += stepYears) {
+          const tt = Date.UTC(yr, 0, 1);
+          if (tt < t0 || tt > t1) continue;
+          const t = el("text", { x: x(tt), y: H - 10, "text-anchor": "middle", fill: "#8aa0c0", "font-size": 11 });
+          t.textContent = yr;
+          svg.appendChild(t);
+        }
+        const stride = Math.max(1, Math.ceil(pts.length / 700));
+        let d = "";
+        const drawn = [];
+        for (let i = 0; i < pts.length; i += stride) drawn.push(pts[i]);
+        if (drawn[drawn.length - 1] !== pts[pts.length - 1]) drawn.push(pts[pts.length - 1]);
+        drawn.push([t1, yMax]);
+        drawn.forEach(([t, v], i) => { d += (i ? "L" : "M") + x(t).toFixed(1) + " " + y(v).toFixed(1); });
+        svg.appendChild(el("path", { d: d + `L${x(t1)} ${y(0)}L${x(drawn[0][0])} ${y(0)}Z`, fill: "#38bdf822" }));
+        svg.appendChild(el("path", { d, fill: "none", stroke: "#38bdf8", "stroke-width": 2, "stroke-linejoin": "round" }));
+
+        const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
+        const dot = el("circle", { r: 4, fill: "#38bdf8", display: "none" });
+        svg.appendChild(hit); svg.appendChild(dot);
+        const tip = $("tip");
+        hit.addEventListener("pointermove", (ev) => {
+          const r = svg.getBoundingClientRect();
+          const px = ((ev.clientX - r.left) / r.width) * W;
+          const t = t0 + ((px - L) / (W - L - R)) * (t1 - t0);
+          let lo = 0, hi = pts.length - 1; // last point at or before t
+          while (lo < hi) { const m = (lo + hi + 1) >> 1; if (pts[m][0] <= t) lo = m; else hi = m - 1; }
+          const [pt, pv] = pts[lo];
+          dot.setAttribute("cx", x(pt)); dot.setAttribute("cy", y(pv)); dot.setAttribute("display", "");
+          tip.hidden = false;
+          tip.textContent = `${new Date(pt).toISOString().slice(0, 10)} · ${fmt(pv)} followers`;
+          const cr = $("chart").getBoundingClientRect();
+          tip.style.left = Math.min(ev.clientX - cr.left + 10, cr.width - 170) + "px";
+          tip.style.top = Math.max(0, ev.clientY - cr.top - 30) + "px";
+        });
+        hit.addEventListener("pointerleave", () => { tip.hidden = true; dot.setAttribute("display", "none"); });
+      }
+
+      $("form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        $("go").disabled = true;
+        $("results").hidden = true;
+        try {
+          setStatus("resolving…");
+          const did = await resolveDid($("handle").value);
+          const profile = await jget(`${PUB}/app.bsky.actor.getProfile?actor=${encodeURIComponent(did)}`);
+          setStatus("reading the follower list…");
+          const recs = await backlinkRecords(did, SOURCES.followers, { onStep: (n) => setStatus(`read ${fmt(n)} follows…`) });
+          const { times, undated } = followTimes(recs);
+          if (!times.length) throw new Error("no dated followers found for that account");
+          const pts = curve(times, undated);
+          draw(pts);
+          const total = recs.length;
+          $("avatar").src = profile.avatar || "";
+          $("name").textContent = profile.displayName || profile.handle;
+          $("hlabel").textContent = "@" + profile.handle + " · " + fmt(total) + " followers read";
+          $("tTotal").textContent = fmt(total);
+          $("t7").textContent = "+" + fmt(gainedSince(times, 7));
+          $("t30").textContent = "+" + fmt(gainedSince(times, 30));
+          $("t365").textContent = "+" + fmt(gainedSince(times, 365));
+          const best = bestDays(times, 5);
+          $("days").innerHTML = "biggest days: " + best.map((b) => `<b>${b.day}</b> (+${fmt(b.n)})`).join(" · ");
+          $("caveat").textContent = undated ? `${fmt(undated)} follows have no readable date and are counted as present from the start.` : "";
+          const top = best[0];
+          const text = `${profile.displayName || profile.handle} has ${fmt(total)} followers — biggest day ${top.day} (+${fmt(top.n)}). My follower growth curve: https://followgrowth.bisks.net/`;
+          $("shareBsky").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
+          $("results").hidden = false;
+          setStatus("");
+        } catch (err) {
+          setStatus(err.message || String(err), true);
+        } finally {
+          $("go").disabled = false;
+        }
+      });
+    </script>
+    <script src="lib/visits.js" data-site="followgrowth" data-into="footer"></script>
+  </body>
+</html>
