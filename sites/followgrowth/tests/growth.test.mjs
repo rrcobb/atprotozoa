@@ -36,3 +36,12 @@ test("bestDays and gainedSince", () => {
   assert.strictEqual(gainedSince(t, 1, d + 86400000), 4);
   assert.strictEqual(gainedSince(t, 0.5, d + 86400000 + 1), 1);
 });
+
+import { windowCurve } from "../public/lib/growth.js";
+test("windowCurve opens at the count before start", async () => {
+  const w = windowCurve([10, 20, 30, 40], 2, 25, 40);
+  assert.equal(w.startCount, 4);
+  assert.equal(w.endCount, 6);
+  assert.equal(w.gained, 2);
+  assert.deepEqual(w.pts, [[25, 4], [30, 5], [40, 6]]);
+});

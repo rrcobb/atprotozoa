@@ -56,3 +56,17 @@ export function gainedSince(times, days, now = Date.now()) {
   for (let i = times.length - 1; i >= 0 && times[i] >= cut; i--) n++;
   return n;
 }
+
+// Window the curve to [startMs, endMs]. Counts stay absolute (undated `base`
+// included), so the window opens at the count just before startMs. Returns the
+// in-window points plus the opening/closing counts and the follows inside.
+export function windowCurve(times, base, startMs, endMs) {
+  let lo = 0;
+  while (lo < times.length && times[lo] < startMs) lo++;
+  let hi = lo;
+  while (hi < times.length && times[hi] <= endMs) hi++;
+  const startCount = base + lo, endCount = base + hi;
+  const pts = [[startMs, startCount]];
+  for (let i = lo; i < hi; i++) pts.push([times[i], base + i + 1]);
+  return { pts, startCount, endCount, gained: hi - lo, inRange: times.slice(lo, hi) };
+}
