@@ -1,13 +1,13 @@
 // app.js — blockquorum: sign in, scan the block records of everyone the user
 // follows (lib/scan.js), tally how many follows block each account, let the
-// user pick the threshold N, then write a moderation list of everyone at or
+// user pick the threshold N, then sync one moderation list (fixed rkey) to everyone at or
 // above N (lib/modlist.js). OAuth is lib/oauth.js, forked from blocksweep and
-// scoped to create-only on app.bsky.graph.list / listitem.
+// scoped to create/update on app.bsky.graph.list and create/delete on listitem.
 
 import { getProfilesBatch } from "./lib/identity.js";
 import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
 import { fetchFollows, scanBlocks, candidates, histogram, listTitle } from "./lib/scan.js";
-import { createModList } from "./lib/modlist.js";
+import { syncModList } from "./lib/modlist.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -174,17 +174,17 @@ $("createBtn").addEventListener("click", async () => {
   const now = new Date();
   const name = listTitle(n, now);
   try {
-    const out = await createModList(session, dpopFetch, {
+    const out = await syncModList(session, dpopFetch, {
       name,
       description: `Accounts blocked by at least ${n} of the ${scan.scanned} accounts I follow, made with blockquorum.bisks.net on ${now.toISOString()}.`,
       memberDids: members,
     }, (s) => setStatus(s));
     setStatus("");
-    $("doneInfo").textContent = `“${name}” with ${out.count.toLocaleString()} account${out.count === 1 ? "" : "s"}.`;
+    $("doneInfo").textContent = `“${name}” now has ${out.count.toLocaleString()} account${out.count === 1 ? "" : "s"}: ${out.added.toLocaleString()} added, ${out.removed.toLocaleString()} removed, ${out.kept.toLocaleString()} already there.`;
     $("doneLink").href = out.url;
     $("done").classList.add("show");
   } catch (e) {
-    setStatus("couldn't create the list: " + (e.message || String(e)), true);
+    setStatus("couldn't sync the list: " + (e.message || String(e)), true);
   } finally {
     busy = false;
     refresh();

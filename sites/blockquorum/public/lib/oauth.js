@@ -12,7 +12,8 @@
 // Scope is narrowed to exactly what blockquorum touches: create-only on the
 // app.bsky.graph.list and .listitem collections. That is the whole write surface — follows and block reads
 // (list metadata, list members, profiles) are all public and unauthenticated,
-// and this site never deletes/unblocks, so no `&action=delete` is requested.
+// and the site only deletes listitems it is removing from its own list, so delete is
+// requested on listitem only and update on list only (putRecord at a fixed rkey).
 //
 // If a narrow repo: scope ever gets rejected by a user's PDS as
 // invalid_scope, the safe fallback is reverting this SCOPE and
@@ -34,7 +35,7 @@ const ORIGIN = location.origin; // https://blockquorum.bisks.net (or localhost i
 const MOUNT = ""; // canonical host is blockquorum.bisks.net, served at the root
 export const CLIENT_ID = `${ORIGIN}${MOUNT}/client-metadata.json`;
 export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in client-metadata.json
-const SCOPE = "atproto repo:app.bsky.graph.list?action=create repo:app.bsky.graph.listitem?action=create";
+const SCOPE = "atproto repo:app.bsky.graph.list?action=create&action=update repo:app.bsky.graph.listitem?action=create&action=delete";
 
 const BSKY_PUBLIC_API = "https://api.bsky.app";
 const PLC_DIR = "https://plc.directory";

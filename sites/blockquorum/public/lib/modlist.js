@@ -1,43 +1,93 @@
-// modlist.js — write a real app.bsky.graph.list (purpose #modlist) to the
-// signed-in user's own PDS, then its listitems in applyWrites chunks. Copied
-// from sites/listenheimer's public/lib/modlist.js, with progress reporting.
+// modlist.js — keep ONE app.bsky.graph.list (purpose #modlist) on the signed-in
+// user's own PDS in sync with the current scan. The list lives at a fixed rkey,
+// so every run rewrites the same list: putRecord refreshes the title/description,
+// listitems already present are left alone, new ones are added and ones that no
+// longer qualify are deleted, all in applyWrites chunks.
 const APPLY_WRITES_CHUNK = 190; // atproto caps applyWrites at 200 writes/request
+export const LIST_RKEY = "blockquorum";
 
-export async function createModList(session, dpopFetch, { name, description, memberDids }, onStep) {
-  const base = session.pdsUrl.replace(/\/$/, "");
-  const members = memberDids.filter((d) => d !== session.did);
-  if (!members.length) throw new Error("nobody to add — nothing to list");
-  const createdAt = new Date().toISOString();
-
-  onStep("creating the list…");
-  const res = await dpopFetch(session, `${base}/xrpc/com.atproto.repo.createRecord`, {
+async function post(session, dpopFetch, base, method, body) {
+  const r = await dpopFetch(session, `${base}/xrpc/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      repo: session.did,
-      collection: "app.bsky.graph.list",
-      record: { $type: "app.bsky.graph.list", purpose: "app.bsky.graph.defs#modlist", name, description, createdAt },
-    }),
+    body: JSON.stringify(body),
   });
-  const list = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(list.message || `creating the list failed (${res.status})`);
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const scopeHint = /scope|permission|auth/i.test(out.message || out.error || "")
+      ? " (if this keeps happening, sign out and sign in again to grant update access)" : "";
+    throw new Error((out.message || `${method} failed (${r.status})`) + scopeHint);
+  }
+  return out;
+}
 
-  for (let i = 0; i < members.length; i += APPLY_WRITES_CHUNK) {
-    onStep(`adding accounts… ${i} / ${members.length}`);
-    const writes = members.slice(i, i + APPLY_WRITES_CHUNK).map((did) => ({
-      $type: "com.atproto.repo.applyWrites#create",
-      collection: "app.bsky.graph.listitem",
-      value: { $type: "app.bsky.graph.listitem", subject: did, list: list.uri, createdAt },
-    }));
-    const r = await dpopFetch(session, `${base}/xrpc/com.atproto.repo.applyWrites`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ repo: session.did, writes }),
+// Every listitem in the repo that points at listUri, paged until the cursor is empty.
+async function existingItems(base, did, listUri) {
+  const items = new Map(); // subject did -> rkey (duplicates go in `dupes`)
+  const dupes = [];
+  let cursor = "";
+  do {
+    const u = new URL(`${base}/xrpc/com.atproto.repo.listRecords`);
+    u.searchParams.set("repo", did);
+    u.searchParams.set("collection", "app.bsky.graph.listitem");
+    u.searchParams.set("limit", "100");
+    if (cursor) u.searchParams.set("cursor", cursor);
+    const r = await fetch(u);
+    if (!r.ok) throw new Error(`reading the existing list failed (${r.status})`);
+    const j = await r.json();
+    for (const rec of j.records || []) {
+      if (rec.value.list !== listUri) continue;
+      const rkey = rec.uri.split("/").pop();
+      if (items.has(rec.value.subject)) dupes.push(rkey); else items.set(rec.value.subject, rkey);
+    }
+    cursor = j.cursor || "";
+  } while (cursor);
+  return { items, dupes };
+}
+
+export async function syncModList(session, dpopFetch, { name, description, memberDids }, onStep) {
+  const base = session.pdsUrl.replace(/\/$/, "");
+  const wanted = new Set(memberDids.filter((d) => d !== session.did));
+  const listUri = `at://${session.did}/app.bsky.graph.list/${LIST_RKEY}`;
+
+  // Keep the original createdAt if the list already exists.
+  let createdAt = new Date().toISOString();
+  let existed = false;
+  const g = await fetch(`${base}/xrpc/com.atproto.repo.getRecord?repo=${encodeURIComponent(session.did)}&collection=app.bsky.graph.list&rkey=${LIST_RKEY}`);
+  if (g.ok) { existed = true; createdAt = (await g.json()).value?.createdAt || createdAt; }
+
+  onStep(existed ? "updating the list…" : "creating the list…");
+  await post(session, dpopFetch, base, "com.atproto.repo.putRecord", {
+    repo: session.did, collection: "app.bsky.graph.list", rkey: LIST_RKEY,
+    record: { $type: "app.bsky.graph.list", purpose: "app.bsky.graph.defs#modlist", name, description, createdAt },
+  });
+
+  onStep("reading what's already on the list…");
+  const { items, dupes } = await existingItems(base, session.did, listUri);
+  const now = new Date().toISOString();
+  const writes = [];
+  for (const did of wanted) {
+    if (!items.has(did)) writes.push({
+      $type: "com.atproto.repo.applyWrites#create", collection: "app.bsky.graph.listitem",
+      value: { $type: "app.bsky.graph.listitem", subject: did, list: listUri, createdAt: now },
     });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`list created, but adding accounts stopped at ${i}: ${body.message || r.status}`);
+  }
+  let removed = 0;
+  for (const [did, rkey] of items) {
+    if (!wanted.has(did)) { removed++; writes.push({ $type: "com.atproto.repo.applyWrites#delete", collection: "app.bsky.graph.listitem", rkey }); }
+  }
+  for (const rkey of dupes) writes.push({ $type: "com.atproto.repo.applyWrites#delete", collection: "app.bsky.graph.listitem", rkey });
+  const added = writes.filter((w) => w.$type.endsWith("#create")).length;
+
+  for (let i = 0; i < writes.length; i += APPLY_WRITES_CHUNK) {
+    onStep(`syncing accounts… ${i} / ${writes.length}`);
+    try {
+      await post(session, dpopFetch, base, "com.atproto.repo.applyWrites", { repo: session.did, writes: writes.slice(i, i + APPLY_WRITES_CHUNK) });
+    } catch (e) { throw new Error(`list saved, but syncing accounts stopped at ${i}: ${e.message}`); }
   }
 
-  const rkey = list.uri.split("/").pop();
-  return { listUri: list.uri, url: `https://bsky.app/profile/${session.handle || session.did}/lists/${rkey}`, count: members.length };
+  return {
+    listUri, existed, added, removed, kept: wanted.size - added, count: wanted.size,
+    url: `https://bsky.app/profile/${session.handle || session.did}/lists/${LIST_RKEY}`,
+  };
 }
