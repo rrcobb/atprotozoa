@@ -1,10 +1,11 @@
 // modlist.js — keep ONE app.bsky.graph.list (purpose #modlist) on the signed-in
-// user's own PDS in sync with the current scan. The list lives at a fixed rkey,
-// so every run rewrites the same list: putRecord refreshes the title/description,
+// user's own PDS in sync with the current scan. app.bsky.graph.list requires a TID
+// rkey, so the list is found by the blockquorum.bisks.net marker in its description
+// (created with an auto TID the first time); every run rewrites that same list: putRecord refreshes the title/description,
 // listitems already present are left alone, new ones are added and ones that no
 // longer qualify are deleted, all in applyWrites chunks.
 const APPLY_WRITES_CHUNK = 190; // atproto caps applyWrites at 200 writes/request
-export const LIST_RKEY = "blockquorum";
+const LIST_MARKER = "blockquorum.bisks.net"; // appears in every description we write
 // Bluesky PDS write limit per account: 5,000 points/hour, 35,000/day; create = 3,
 // update = 2, delete = 1 (https://bsky.network/docs/rate-limits/). That's 1,666
 // new list items an hour. Going over gets the account rate-limited, so one run
@@ -53,22 +54,48 @@ async function existingItems(base, did, listUri) {
   return { items, dupes };
 }
 
+// The modlist this tool made earlier, if any (newest wins), as { rkey, createdAt }.
+async function findList(base, did) {
+  let found = null;
+  let cursor = "";
+  do {
+    const u = new URL(`${base}/xrpc/com.atproto.repo.listRecords`);
+    u.searchParams.set("repo", did);
+    u.searchParams.set("collection", "app.bsky.graph.list");
+    u.searchParams.set("limit", "100");
+    if (cursor) u.searchParams.set("cursor", cursor);
+    const r = await fetch(u);
+    if (!r.ok) throw new Error(`looking for your existing list failed (${r.status})`);
+    const j = await r.json();
+    for (const rec of j.records || []) {
+      if (rec.value.purpose !== "app.bsky.graph.defs#modlist") continue;
+      if (!(rec.value.description || "").includes(LIST_MARKER)) continue;
+      const rkey = rec.uri.split("/").pop();
+      if (!found || rkey > found.rkey) found = { rkey, createdAt: rec.value.createdAt };
+    }
+    cursor = j.cursor || "";
+  } while (cursor);
+  return found;
+}
+
 export async function syncModList(session, dpopFetch, { name, description, memberDids }, onStep) {
   const base = session.pdsUrl.replace(/\/$/, "");
   const wanted = new Set(memberDids.filter((d) => d !== session.did));
-  const listUri = `at://${session.did}/app.bsky.graph.list/${LIST_RKEY}`;
-
-  // Keep the original createdAt if the list already exists.
-  let createdAt = new Date().toISOString();
-  let existed = false;
-  const g = await fetch(`${base}/xrpc/com.atproto.repo.getRecord?repo=${encodeURIComponent(session.did)}&collection=app.bsky.graph.list&rkey=${LIST_RKEY}`);
-  if (g.ok) { existed = true; createdAt = (await g.json()).value?.createdAt || createdAt; }
+  onStep("looking for your existing list…");
+  const prev = await findList(base, session.did);
+  const existed = !!prev;
+  const record = { $type: "app.bsky.graph.list", purpose: "app.bsky.graph.defs#modlist", name, description, createdAt: prev?.createdAt || new Date().toISOString() };
 
   onStep(existed ? "updating the list…" : "creating the list…");
-  await post(session, dpopFetch, base, "com.atproto.repo.putRecord", {
-    repo: session.did, collection: "app.bsky.graph.list", rkey: LIST_RKEY,
-    record: { $type: "app.bsky.graph.list", purpose: "app.bsky.graph.defs#modlist", name, description, createdAt },
-  });
+  let listRkey;
+  if (existed) {
+    listRkey = prev.rkey;
+    await post(session, dpopFetch, base, "com.atproto.repo.putRecord", { repo: session.did, collection: "app.bsky.graph.list", rkey: listRkey, record });
+  } else {
+    const c = await post(session, dpopFetch, base, "com.atproto.repo.createRecord", { repo: session.did, collection: "app.bsky.graph.list", record });
+    listRkey = c.uri.split("/").pop();
+  }
+  const listUri = `at://${session.did}/app.bsky.graph.list/${listRkey}`;
 
   onStep("reading what's already on the list…");
   const { items, dupes } = await existingItems(base, session.did, listUri);
@@ -109,6 +136,6 @@ export async function syncModList(session, dpopFetch, { name, description, membe
   return {
     listUri, existed, added, removed: todo.length - added,
     deferred, kept: wanted.size - wantedNew, count: wanted.size - (wantedNew - added),
-    url: `https://bsky.app/profile/${session.handle || session.did}/lists/${LIST_RKEY}`,
+    url: `https://bsky.app/profile/${session.handle || session.did}/lists/${listRkey}`,
   };
 }
