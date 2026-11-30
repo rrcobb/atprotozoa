@@ -7,7 +7,7 @@
 import { getProfilesBatch } from "./lib/identity.js";
 import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
 import { fetchFollows, scanBlocks, candidates, histogram, listTitle } from "./lib/scan.js";
-import { syncModList } from "./lib/modlist.js";
+import { syncModList, MAX_CREATES_PER_HOUR } from "./lib/modlist.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -141,6 +141,9 @@ function refresh() {
   $("matchCount").textContent = list.length.toLocaleString();
   $("matchLabel").textContent = list.length === 1 ? "account is blocked by at least " + n + " of your follows" : "accounts are blocked by at least " + n + " of your follows";
   $("titlePrev").textContent = listTitle(n);
+  const over = list.length > MAX_CREATES_PER_HOUR;
+  $("rateWarn").hidden = !over;
+  if (over) $("rateWarn").textContent = `⚠ Bluesky lets an account write about ${MAX_CREATES_PER_HOUR.toLocaleString()} new list items an hour (5,000 points, 3 per item). This list has ${list.length.toLocaleString()}, so one run adds the first ${MAX_CREATES_PER_HOUR.toLocaleString()} and stops short of the limit. Run it again an hour later for the next batch, or raise the threshold.`;
   $("createBtn").disabled = !session || busy || list.length === 0;
   renderPreview(list);
 }
@@ -180,7 +183,8 @@ $("createBtn").addEventListener("click", async () => {
       memberDids: members,
     }, (s) => setStatus(s));
     setStatus("");
-    $("doneInfo").textContent = `“${name}” now has ${out.count.toLocaleString()} account${out.count === 1 ? "" : "s"}: ${out.added.toLocaleString()} added, ${out.removed.toLocaleString()} removed, ${out.kept.toLocaleString()} already there.`;
+    $("doneInfo").textContent = `“${name}” now has ${out.count.toLocaleString()} account${out.count === 1 ? "" : "s"}: ${out.added.toLocaleString()} added, ${out.removed.toLocaleString()} removed, ${out.kept.toLocaleString()} already there.` +
+      (out.deferred ? ` ${out.deferred.toLocaleString()} more are waiting: Bluesky limits an account to about ${MAX_CREATES_PER_HOUR.toLocaleString()} new list items an hour, so run it again in an hour and it carries on from here.` : "");
     $("doneLink").href = out.url;
     $("done").classList.add("show");
   } catch (e) {

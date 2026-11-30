@@ -5,6 +5,14 @@
 // longer qualify are deleted, all in applyWrites chunks.
 const APPLY_WRITES_CHUNK = 190; // atproto caps applyWrites at 200 writes/request
 export const LIST_RKEY = "blockquorum";
+// Bluesky PDS write limit per account: 5,000 points/hour, 35,000/day; create = 3,
+// update = 2, delete = 1 (https://bsky.network/docs/rate-limits/). That's 1,666
+// new list items an hour. Going over gets the account rate-limited, so one run
+// spends at most this much and leaves the rest for a run an hour later.
+export const HOURLY_POINTS = 5000;
+const POINTS = { create: 3, delete: 1 };
+const LIST_UPDATE_POINTS = 2; // the putRecord that refreshes the title
+export const MAX_CREATES_PER_HOUR = Math.floor((HOURLY_POINTS - LIST_UPDATE_POINTS) / POINTS.create);
 
 async function post(session, dpopFetch, base, method, body) {
   const r = await dpopFetch(session, `${base}/xrpc/${method}`, {
@@ -77,17 +85,30 @@ export async function syncModList(session, dpopFetch, { name, description, membe
     if (!wanted.has(did)) { removed++; writes.push({ $type: "com.atproto.repo.applyWrites#delete", collection: "app.bsky.graph.listitem", rkey }); }
   }
   for (const rkey of dupes) writes.push({ $type: "com.atproto.repo.applyWrites#delete", collection: "app.bsky.graph.listitem", rkey });
-  const added = writes.filter((w) => w.$type.endsWith("#create")).length;
+  // Deletes are cheap and go first; then as many creates as the hourly budget allows.
+  writes.sort((a, b) => Number(a.$type.endsWith("#create")) - Number(b.$type.endsWith("#create")));
+  let spent = LIST_UPDATE_POINTS;
+  let allowed = 0;
+  for (const w of writes) {
+    const cost = w.$type.endsWith("#create") ? POINTS.create : POINTS.delete;
+    if (spent + cost > HOURLY_POINTS) break;
+    spent += cost; allowed++;
+  }
+  const deferred = writes.length - allowed;
+  const wantedNew = writes.filter((w) => w.$type.endsWith("#create")).length;
+  const todo = writes.slice(0, allowed);
+  const added = todo.filter((w) => w.$type.endsWith("#create")).length;
 
-  for (let i = 0; i < writes.length; i += APPLY_WRITES_CHUNK) {
-    onStep(`syncing accounts… ${i} / ${writes.length}`);
+  for (let i = 0; i < todo.length; i += APPLY_WRITES_CHUNK) {
+    onStep(`syncing accounts… ${i} / ${todo.length}`);
     try {
-      await post(session, dpopFetch, base, "com.atproto.repo.applyWrites", { repo: session.did, writes: writes.slice(i, i + APPLY_WRITES_CHUNK) });
-    } catch (e) { throw new Error(`list saved, but syncing accounts stopped at ${i}: ${e.message}`); }
+      await post(session, dpopFetch, base, "com.atproto.repo.applyWrites", { repo: session.did, writes: todo.slice(i, i + APPLY_WRITES_CHUNK) });
+    } catch (e) { throw new Error(`list saved, but syncing accounts stopped at ${i} of ${todo.length}: ${e.message}. Wait an hour and run it again; it picks up where it left off.`); }
   }
 
   return {
-    listUri, existed, added, removed, kept: wanted.size - added, count: wanted.size,
+    listUri, existed, added, removed: todo.length - added,
+    deferred, kept: wanted.size - wantedNew, count: wanted.size - (wantedNew - added),
     url: `https://bsky.app/profile/${session.handle || session.did}/lists/${LIST_RKEY}`,
   };
 }
