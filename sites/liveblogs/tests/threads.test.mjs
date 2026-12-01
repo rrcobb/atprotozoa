@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildThreads, applyCounts, topPost, filterThreads, normalizeHandle } from "../public/lib/threads.js";
+import { buildThreads, applyCounts, topPost, filterThreads, normalizeHandle, parseKeywords, keywordThreads } from "../public/lib/threads.js";
 
 const did = "did:plc:abc";
 const u = (k) => `at://${did}/app.bsky.feed.post/${k}`;
@@ -37,4 +37,11 @@ test("counts, top post, filter", () => {
 
 test("handle normalisation", () => {
   assert.equal(normalizeHandle("  @cafedujord.bsky.social "), "cafedujord.bsky.social");
+});
+
+test("keyword gate keeps only threads mentioning a phrase", () => {
+  const t = buildThreads(records, did, 1);
+  assert.equal(keywordThreads(t, parseKeywords("Public Comment, zzz")).length, 1);
+  assert.equal(keywordThreads(t, parseKeywords("")).length, t.length);
+  assert.equal(keywordThreads(t, parseKeywords("nothing")).length, 0);
 });

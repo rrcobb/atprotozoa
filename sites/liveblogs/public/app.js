@@ -1,6 +1,6 @@
 import { fetchRepoRecordsWithKeys } from "./lib/car.js";
 import { resolvePds } from "./lib/identity.js";
-import { buildThreads, applyCounts, topPost, filterThreads, normalizeHandle, bskyUrl } from "./lib/threads.js";
+import { buildThreads, parseKeywords, keywordThreads, applyCounts, topPost, filterThreads, normalizeHandle, bskyUrl } from "./lib/threads.js";
 
 const PUB = "https://api.bsky.app/xrpc";
 const GETPOSTS_BATCH = 25; // app.bsky.feed.getPosts hard limit per request
@@ -127,8 +127,9 @@ async function run(raw) {
   const did = await resolveDid(handle);
   const records = await loadRecords(did, handle);
   status(`${records.length.toLocaleString()} posts read — finding threads…`, 35);
-  const threads = buildThreads(records, did, Number($("minPosts").value));
-  if (!threads.length) throw new Error(`no liveblog threads found among ${records.length.toLocaleString()} posts (try a lower minimum)`);
+  const kws = parseKeywords($("keywords").value);
+  const threads = keywordThreads(buildThreads(records, did, Number($("minPosts").value)), kws);
+  if (!threads.length) throw new Error(`no liveblog threads found among ${records.length.toLocaleString()} posts` + (kws.length ? " (try different phrases, or clear them)" : " (try a lower minimum)"));
   const uris = threads.flatMap((t) => t.posts.map((p) => p.uri));
   const counts = await fetchCounts(uris);
   applyCounts(threads, counts);

@@ -67,6 +67,16 @@ export function topPost(threads) {
   return best ? { post: best, thread: bestThread } : null;
 }
 
+// Narrow to meeting-style liveblogs: keep a thread when any of its posts
+// contains any of the comma-separated phrases. Blank phrases keep everything.
+export function parseKeywords(s) {
+  return (s || "").split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
+}
+export function keywordThreads(threads, keywords) {
+  if (!keywords.length) return threads;
+  return threads.filter((t) => t.posts.some((p) => { const x = p.text.toLowerCase(); return keywords.some((k) => x.includes(k)); }));
+}
+
 export function filterThreads(threads, query) {
   const q = (query || "").trim().toLowerCase();
   if (!q) return threads;
