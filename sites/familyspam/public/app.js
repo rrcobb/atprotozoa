@@ -19,6 +19,7 @@ let session = null;
 let paused = false;
 let seen = 0;
 let reported = new Set();
+let blocked = new Set(); // DIDs this signed-in user blocked from here
 
 const reportedKey = () => `familyspam:reported:${session ? session.did : "anon"}`;
 function loadReported() {
@@ -26,6 +27,14 @@ function loadReported() {
 }
 function saveReported() {
   localStorage.setItem(reportedKey(), JSON.stringify([...reported]));
+}
+
+const blockedKey = () => `familyspam:blocked:${session ? session.did : "anon"}`;
+function loadBlocked() {
+  try { blocked = new Set(JSON.parse(localStorage.getItem(blockedKey()) || "[]")); } catch { blocked = new Set(); }
+}
+function saveBlocked() {
+  localStorage.setItem(blockedKey(), JSON.stringify([...blocked]));
 }
 
 function showMsg(t) { els.msg.textContent = t || ""; }
@@ -88,6 +97,21 @@ function setReportState(btn, row, state) {
   }
 }
 
+function setBlockState(btn, state) {
+  if (state === "done") {
+    btn.disabled = true;
+    btn.classList.add("done");
+    btn.textContent = "blocked ✓";
+  } else if (state === "busy") {
+    btn.disabled = true;
+    btn.textContent = "blocking…";
+  } else {
+    btn.disabled = false;
+    btn.classList.remove("done");
+    btn.textContent = session ? "block poster" : "sign in to block";
+  }
+}
+
 function addPost(did, rkey, cid, text) {
   const uri = `at://${did}/app.bsky.feed.post/${rkey}`;
   const row = document.createElement("div");
@@ -113,8 +137,17 @@ function addPost(did, rkey, cid, text) {
   btn.className = "report";
   setReportState(btn, row, reported.has(uri) ? "done" : "idle");
   btn.addEventListener("click", () => reportPost(uri, cid, btn, row));
-  row.append(body, btn);
+  const bbtn = document.createElement("button");
+  bbtn.type = "button";
+  bbtn.className = "report block";
+  setBlockState(bbtn, blocked.has(did) ? "done" : "idle");
+  bbtn.addEventListener("click", () => blockPoster(did, bbtn));
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(btn, bbtn);
+  row.append(body, actions);
   row.dataset.uri = uri;
+  row.dataset.did = did;
   els.feed.prepend(row);
   while (els.feed.children.length > MAX_ROWS) els.feed.lastChild.remove();
   wantHandle(did, hs);
@@ -143,6 +176,37 @@ async function reportPost(uri, cid, btn, row) {
     setReportState(btn, row, "done");
   } catch (e) {
     setReportState(btn, row, "idle");
+    showMsg(String(e.message || e));
+  }
+}
+
+async function blockPoster(did, btn) {
+  showMsg("");
+  if (!session) { showMsg("Sign in with Bluesky first (top of page) to block posters."); return; }
+  setBlockState(btn, "busy");
+  try {
+    const res = await dpopFetch(session, `${session.pdsUrl.replace(/\/$/, "")}/xrpc/com.atproto.repo.createRecord`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo: session.did,
+        collection: "app.bsky.graph.block",
+        record: { $type: "app.bsky.graph.block", subject: did, createdAt: new Date().toISOString() },
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.text().catch(() => "");
+      const hint = res.status === 403 || /scope/i.test(err) ? " — sign out and back in to grant block permission" : "";
+      throw new Error(`block failed (${res.status}) ${err.slice(0, 200)}${hint}`);
+    }
+    blocked.add(did);
+    saveBlocked();
+    // lock every row from this poster, not just the one clicked
+    for (const r of els.feed.children) {
+      if (r.dataset.did === did) setBlockState(r.querySelector("button.block"), "done");
+    }
+  } catch (e) {
+    setBlockState(btn, "idle");
     showMsg(String(e.message || e));
   }
 }
@@ -192,8 +256,13 @@ function renderAuth() {
       await clearSession();
       session = null;
       loadReported();
+      loadBlocked();
       renderAuth();
-      for (const r of els.feed.children) setReportState(r.querySelector("button"), r, "idle"), r.classList.remove("done");
+      for (const r of els.feed.children) {
+        r.classList.remove("done");
+        setReportState(r.querySelector("button.report:not(.block)"), r, "idle");
+        setBlockState(r.querySelector("button.block"), "idle");
+      }
     });
     els.auth.append(s, out);
   } else {
@@ -236,6 +305,7 @@ $("ceeHook").addEventListener("click", () => {
     showMsg(String(e.message || e));
   }
   loadReported();
+  loadBlocked();
   renderAuth();
   connect();
 })();
