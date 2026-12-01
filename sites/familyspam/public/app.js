@@ -129,7 +129,7 @@ async function reportPost(uri, cid, btn, row) {
       method: "POST",
       headers: { "Content-Type": "application/json", "atproto-proxy": `${MOD_DID}#atproto_labeler` },
       body: JSON.stringify({
-        reasonType: "com.atproto.moderation.defs#reasonSpam",
+        reasonType: "tools.ozone.report.defs#reasonMisleadingSpam",
         reason: "Reported via familyspam.bisks.net",
         subject: { $type: "com.atproto.repo.strongRef", uri, cid },
       }),
