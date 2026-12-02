@@ -1,6 +1,6 @@
 import { login, completeLoginIfCallback, getSession, clearSession } from "./lib/oauth.js";
 import { loadBoard } from "./lib/board.js";
-import { loadPost, dislikePost, undislike, listDislikes } from "./lib/dislikes.js";
+import { loadPost, dislikePost, postShare, undislike, listDislikes } from "./lib/dislikes.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -81,29 +81,30 @@ async function undo(rec) {
 }
 
 function showShare(post) {
-  // The post URL makes bluesky embed the post as a quote; the bare site
-  // domain after it becomes a link facet. The ?c=2 query is a fresh URL for
-  // bluesky's card fetcher, which caches the preview per URL and had cached
-  // the old blank og image for the bare domain.
-  const text = `👎 disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}\n\nhttps://dislike.bisks.net/?c=2`;
+  // Posting from the session lets "disliked" carry the link inline and the
+  // post ride along as a quote embed. The compose-intent fallback can only
+  // carry the post URL (bluesky turns it into the quote).
+  const text = `👎 disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}`;
   const intent = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
-  const copy = el("button", { type: "button", className: "small", textContent: "copy" });
-  copy.addEventListener("click", async () => {
+  const row = el("div", { className: "row share" });
+  const btn = el("button", { type: "button", className: "sharebtn", textContent: "post it to bluesky" });
+  const fallback = el("a", { className: "small", href: intent, target: "_blank", rel: "noopener", textContent: "open in composer", hidden: true });
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    btn.textContent = "posting…";
     try {
-      await navigator.clipboard.writeText(text);
-      copy.textContent = "copied ✓";
-    } catch { copy.textContent = "copy failed"; }
-    setTimeout(() => (copy.textContent = "copy"), 1800);
+      const uri = await postShare(session, post);
+      const [did, , rkey] = uri.slice(5).split("/");
+      btn.replaceWith(el("a", { className: "sharebtn", href: `https://bsky.app/profile/${did}/post/${rkey}`, target: "_blank", rel: "noopener", textContent: "posted ✓ view it" }));
+      fallback.remove();
+    } catch (e) {
+      btn.disabled = false;
+      btn.textContent = "post it to bluesky";
+      fallback.hidden = false;
+      setStatus("couldn't post (sign out and back in to grant posting): " + e.message, "err");
+    }
   });
-  const row = el("div", { className: "row share" },
-    el("a", { className: "sharebtn", href: intent, target: "_blank", rel: "noopener", textContent: "post it to bluesky" }),
-  );
-  if (navigator.share) {
-    const more = el("button", { type: "button", className: "small", textContent: "share…" });
-    more.addEventListener("click", () => navigator.share({ text, url: "https://dislike.bisks.net/" }).catch(() => {}));
-    row.append(more);
-  }
-  row.append(copy);
+  row.append(btn, fallback);
   $("#preview").querySelector(".share")?.remove();
   $("#preview").append(row);
 }

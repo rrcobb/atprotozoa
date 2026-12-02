@@ -26,7 +26,7 @@ const ORIGIN = location.origin; // https://dislike.bisks.net (or localhost in de
 export const MOUNT = "";
 export const CLIENT_ID = `${ORIGIN}${MOUNT}/client-metadata.json`;
 export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in client-metadata.json
-const SCOPE = "atproto repo:net.bisks.dislike?action=create&action=delete";
+const SCOPE = "atproto repo:net.bisks.dislike?action=create&action=delete repo:app.bsky.feed.post?action=create";
 
 const BSKY_PUBLIC_API = "https://api.bsky.app";
 const PLC_DIR = "https://plc.directory";

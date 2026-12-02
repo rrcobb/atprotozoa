@@ -78,3 +78,36 @@ export async function undislike(session, rkey) {
   });
   if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
 }
+
+// One-line share post: "👎 disliked a post by @handle" with "disliked" linked
+// to the site (a link facet) and the disliked post as a quote embed.
+export async function postShare(session, post) {
+  const enc = new TextEncoder();
+  const head = "👎 ";
+  const text = `${head}disliked a post by @${post.author.handle}`;
+  const start = enc.encode(head).length;
+  const facets = [{
+    index: { byteStart: start, byteEnd: start + enc.encode("disliked").length },
+    features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://dislike.bisks.net/" }],
+  }];
+  const mStart = enc.encode(text).length - enc.encode("@" + post.author.handle).length;
+  if (post.author.did) facets.push({
+    index: { byteStart: mStart, byteEnd: enc.encode(text).length },
+    features: [{ $type: "app.bsky.richtext.facet#mention", did: post.author.did }],
+  });
+  const record = {
+    $type: "app.bsky.feed.post",
+    text,
+    facets,
+    embed: { $type: "app.bsky.embed.record", record: { uri: post.uri, cid: post.cid } },
+    createdAt: new Date().toISOString(),
+  };
+  const res = await dpopFetch(session, `${base(session)}/xrpc/com.atproto.repo.createRecord`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ repo: session.did, collection: "app.bsky.feed.post", record }),
+  });
+  if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const d = await res.json();
+  return d.uri;
+}
