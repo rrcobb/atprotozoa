@@ -1,4 +1,5 @@
 import { login, completeLoginIfCallback, getSession, clearSession } from "./lib/oauth.js";
+import { loadBoard } from "./lib/board.js";
 import { loadPost, dislikePost, undislike, listDislikes } from "./lib/dislikes.js";
 
 const $ = (s) => document.querySelector(s);
@@ -127,6 +128,28 @@ async function findPost(input) {
     setStatus(e.message, "err");
   }
 }
+
+async function showBoard() {
+  const btn = $("#loadboard"), st = $("#boardstatus"), box = $("#boardlist");
+  btn.disabled = true;
+  box.replaceChildren();
+  try {
+    const rows = await loadBoard((m) => { st.textContent = m; st.className = "status"; });
+    st.textContent = rows.length ? `${rows.length} disliked posts.` : "nothing disliked yet.";
+    rows.forEach((row, i) => {
+      const post = row.post || { uri: row.uri, record: { text: "(post unavailable)" } };
+      const rank = el("b", { textContent: `#${i + 1} · 👎 ${row.count}` });
+      const dislikeIt = el("a", { href: "?post=" + encodeURIComponent(row.uri), textContent: "dislike it too" });
+      box.append(postCard(post, rank, dislikeIt));
+    });
+  } catch (e) {
+    st.textContent = "couldn't build the leaderboard: " + e.message;
+    st.className = "status err";
+  }
+  btn.disabled = false;
+}
+$("#loadboard").addEventListener("click", showBoard);
+showBoard();
 
 function renderAuth() {
   $("#signed-out").hidden = !!session;
