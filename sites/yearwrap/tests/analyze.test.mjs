@@ -34,3 +34,11 @@ test("postFromRecord reads reply parent and embeds", () => {
   assert.equal(r.replyToDid, "did:plc:zzz");
   assert.ok(r.isReply && r.hasImage);
 });
+
+test("topEngaging ranks by total engagement", async () => {
+  const { topEngaging } = await import("../public/lib/analyze.js");
+  const posts = [{ uri: "a", createdAt: "2025-01-01" }, { uri: "b", createdAt: "2025-01-02" }, { uri: "c", createdAt: "2025-01-03" }];
+  const counts = new Map([["a", { likes: 5, reposts: 0, replies: 0, quotes: 0 }], ["b", { likes: 1, reposts: 2, replies: 3, quotes: 1 }], ["c", { likes: 0, reposts: 0, replies: 0, quotes: 0 }]]);
+  const r = topEngaging(posts, counts);
+  assert.deepEqual(r.map((x) => x.post.uri), ["b", "a"]);
+});

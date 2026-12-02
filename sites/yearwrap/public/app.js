@@ -1,5 +1,5 @@
-import { analyze, postFromRecord, hourLabel, monthName, DAYS } from "./lib/analyze.js";
-import { resolveProfile, loadPostRecords, profilesFor, normalizeHandle } from "./lib/load.js";
+import { analyze, postFromRecord, topEngaging, hourLabel, monthName, DAYS } from "./lib/analyze.js";
+import { resolveProfile, loadPostRecords, profilesFor, normalizeHandle, engagementFor } from "./lib/load.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -24,9 +24,12 @@ form.addEventListener("submit", async (ev) => {
     const until = new Date();
     const since = new Date(until.getTime() - 365 * 86400000);
     setMsg("crunching " + recs.length.toLocaleString() + " posts...");
-    const posts = recs.map(postFromRecord).filter(Boolean);
+    const posts = recs.map((r) => postFromRecord(r.value, r.uri)).filter(Boolean);
     const stats = analyze(posts, since, until);
     if (!stats.total) { setMsg("no posts or replies from the last 365 days for @" + profile.handle + ". a very quiet year.", true); return; }
+    const inYear = posts.filter((p) => { const t = new Date(p.createdAt); return t >= since && t <= until; });
+    const counts = await engagementFor(inYear.filter((p) => p.uri).map((p) => p.uri), (t) => setMsg(t));
+    stats.engaging = topEngaging(inYear, counts);
     const names = await profilesFor(stats.topReplies.map((r) => r[0]));
     render(profile, stats, names, since, until);
     setMsg("");
@@ -69,6 +72,12 @@ function render(profile, s, names, since, until) {
     <div class="card"><h3>Posts by weekday</h3>${bars(s.byDow, dowLabels, s.peakDow)}</div>
     <div class="card"><h3>Posts by month</h3>${bars(s.byMonth, monthLabels, s.peakMonth)}</div>
     ${who ? `<div class="card"><h3>Who you talked to most</h3><ol class="who">${who}</ol><p class="fine">${s.replyPeople.toLocaleString()} different people got a reply from you.${top ? " " + esc("@" + top.handle) + " is your top reply target." : ""}</p></div>` : ""}
+    ${s.engaging && s.engaging.length ? `<div class="card"><h3>Most engaging posts of the year</h3><ol class="top">${s.engaging.map((x, i) => {
+      const m = /^at:\/\/([^/]+)\/[^/]+\/(.+)$/.exec(x.post.uri);
+      const link = m ? `https://bsky.app/profile/${esc(m[1])}/post/${esc(m[2])}` : "#";
+      const t = x.post.text.length > 280 ? x.post.text.slice(0, 280) + "…" : x.post.text;
+      return `<li><blockquote>${esc(t || "(no text)")}</blockquote><p class="fine">${i === 0 ? "🏆 " : ""}<b>${x.score.toLocaleString()}</b> engagements · ♥ ${x.counts.likes.toLocaleString()} · ↻ ${x.counts.reposts.toLocaleString()} · 💬 ${x.counts.replies.toLocaleString()} · ❝ ${x.counts.quotes.toLocaleString()} · ${esc(x.post.createdAt.slice(0, 10))} · <a href="${link}" target="_blank" rel="noopener">view</a></p></li>`;
+    }).join("")}</ol></div>` : ""}
     ${s.longest ? `<div class="card"><h3>Longest post</h3><blockquote>${esc(s.longest.text.length > 600 ? s.longest.text.slice(0, 600) + "…" : s.longest.text)}</blockquote></div>` : ""}
     <div class="actions">
       <a class="btn" href="${intent}" target="_blank" rel="noopener">post my wrap-up to bluesky</a>

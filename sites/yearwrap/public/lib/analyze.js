@@ -176,7 +176,7 @@ export function awards(s) {
 }
 
 // Post-record -> analyzer input. `value` is an app.bsky.feed.post record.
-export function postFromRecord(value) {
+export function postFromRecord(value, uri) {
   if (!value || !value.createdAt) return null;
   const e = value.embed || {};
   const media = e.$type === "app.bsky.embed.recordWithMedia" ? e.media || {} : e;
@@ -184,6 +184,7 @@ export function postFromRecord(value) {
   const m = replyUri && /^at:\/\/(did:[^/]+)\//.exec(replyUri);
   const linkFacet = (value.facets || []).some((f) => (f.features || []).some((x) => x.$type === "app.bsky.richtext.facet#link"));
   return {
+    uri: uri || null,
     createdAt: value.createdAt,
     text: value.text || "",
     isReply: !!value.reply,
@@ -195,3 +196,15 @@ export function postFromRecord(value) {
 }
 
 export const monthName = (i) => MONTHS[i];
+
+// Most engaging posts: engagement = likes + reposts + replies + quotes.
+// `counts` is a Map uri -> {likes, reposts, replies, quotes}; posts without counts are skipped.
+export function topEngaging(posts, counts, n = 3) {
+  const score = (c) => c.likes + c.reposts + c.replies + c.quotes;
+  return posts
+    .filter((p) => p.uri && counts.has(p.uri))
+    .map((p) => ({ post: p, counts: counts.get(p.uri), score: score(counts.get(p.uri)) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || (a.post.createdAt < b.post.createdAt ? 1 : -1))
+    .slice(0, n);
+}
