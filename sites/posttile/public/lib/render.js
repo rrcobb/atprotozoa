@@ -11,6 +11,8 @@ export const STYLES = [
   { id: "postcard", label: "postcard", blurb: "wish you were here" },
   { id: "neon", label: "neon sign", blurb: "synthwave night" },
   { id: "win95", label: "win95 dialog", blurb: "it is now safe to read" },
+  { id: "geocities", label: "geocities", blurb: "rolling banner, blinking, under construction" },
+  { id: "ransom", label: "ransom note", blurb: "letters cut from magazines" },
 ];
 
 export const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -122,7 +124,58 @@ body,.frame{font-family:"MS Sans Serif",Tahoma,Verdana,sans-serif}
 .media img,.ext,.quote{border-radius:0}
 .ext,.quote{border:2px inset #fff;background:#fff}
 .media img{border:2px inset #fff}`,
+  geocities: `:root{--page:#000080;--ink:#ffff66;--dim:#99ffff;--accent:#ff66ff;--line:#00ff00}
+body{font-family:"Comic Sans MS","Chalkboard SE",cursive;background:#000080 repeating-conic-gradient(#000080 0 25%,#1a1ab0 0 50%) 0 0/28px 28px}
+.frame{background:#000;border:6px ridge #c0c0c0;padding:10px 14px 14px}
+.banner{overflow:hidden;white-space:nowrap;background:linear-gradient(90deg,#ff0000,#ff9900,#ffff00,#00cc00,#0099ff,#9900ff);border:3px outset #fff;margin:0 0 12px;padding:4px 0}
+.banner span{display:inline-block;padding-left:100%;font:900 1.15rem Impact,"Arial Black",sans-serif;color:#fff;text-shadow:2px 2px 0 #000;animation:roll 9s linear infinite}
+.blink{animation:blink 1s steps(1) infinite;color:#ff3333;font-weight:700;text-align:center;margin:0 0 10px}
+.dn{color:#00ff00;text-shadow:0 0 4px #00ff00}
+.av{border-radius:0;border:3px ridge #ff66ff}
+.text{font-size:1.1rem}
+.media img,.ext,.quote{border-radius:0}
+.media img{border:3px ridge #c0c0c0}
+.ext,.quote{border:2px dotted var(--line)}
+.counter{display:block;margin-top:12px;text-align:center;color:var(--dim);font-size:.8rem}
+.counter b{background:#000;border:2px inset #888;color:#0f0;font:700 .9rem monospace;letter-spacing:.2em;padding:1px 6px}
+.under{text-align:center;margin-top:8px;font-size:.8rem;color:#ffcc00;letter-spacing:.1em}
+@keyframes roll{to{transform:translateX(-100%)}}
+@keyframes blink{50%{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.banner span{animation:none;padding-left:0}.blink{animation:none}}`,
+  ransom: `:root{--page:#7a6a58;--ink:#111;--dim:#5a5248;--accent:#8a1c1c;--line:#999}
+body{background:#8b7b66 repeating-linear-gradient(90deg,rgba(0,0,0,.04) 0 2px,transparent 2px 6px);font-family:Georgia,serif}
+.frame{background:#f3efe4;padding:22px 20px;transform:rotate(.8deg);box-shadow:0 8px 20px rgba(0,0,0,.4);background-image:linear-gradient(#f3efe4,#e7e0cf)}
+.frame:before{content:"";position:absolute;top:-10px;left:30px;width:90px;height:24px;background:rgba(220,200,120,.7);transform:rotate(-4deg)}
+.dn,.hd{font-family:"Courier New",monospace}
+.text{line-height:2.1;font-size:1.15rem;margin-bottom:14px}
+.l{display:inline-block;padding:0 .12em;margin:.04em .01em;line-height:1.15;box-shadow:1px 2px 3px rgba(0,0,0,.35)}
+.l0{background:#fff;color:#111;font-family:Georgia,serif;transform:rotate(-4deg)}
+.l1{background:#111;color:#f5f5f5;font-family:"Courier New",monospace;font-weight:700;transform:rotate(3deg)}
+.l2{background:#d9322b;color:#fff;font-family:Impact,"Arial Black",sans-serif;transform:rotate(-2deg);font-size:1.15em}
+.l3{background:#f2d64b;color:#222;font-family:"Times New Roman",serif;font-style:italic;font-weight:700;transform:rotate(5deg)}
+.l4{background:#2b5fa8;color:#fff;font-family:Verdana,sans-serif;transform:rotate(-6deg);font-size:.95em}
+.l5{background:#e9e4d6;color:#3a2a1a;font-family:"Brush Script MT",cursive;font-size:1.2em;transform:rotate(2deg)}
+.l6{background:#fff;color:#111;font-family:"Courier New",monospace;font-weight:700;transform:rotate(-1deg);font-size:1.05em}
+.l7{background:#1e7a46;color:#fff;font-family:Georgia,serif;font-weight:900;transform:rotate(4deg)}
+.text a{text-decoration:none}
+.media img{filter:grayscale(1) contrast(1.4);border-radius:0;clip-path:polygon(0 3%,6% 0,100% 2%,98% 100%,4% 97%)}
+.ext,.quote{border-radius:0;border-style:dashed}`,
 };
+
+// Wraps each letter/digit of a text run in a "cut from a magazine" span.
+// Works on rendered HTML: only text outside tags (and entities) is touched.
+// The look cycles by position, so output is stable between renders.
+export function ransomize(html) {
+  let n = 0;
+  return html.split(/(<[^>]*>|&[a-z#0-9]+;)/i).map((part, idx) => {
+    if (idx % 2) return part;
+    return part.replace(/[\p{L}\p{N}]/gu, (ch) => {
+      const k = (n * 5 + (n >> 2) * 3) % 8;
+      n++;
+      return n % 7 === 0 ? ch : `<span class="l l${k}">${ch}</span>`;
+    });
+  }).join("");
+}
 
 // post: { handle, displayName, avatarPath, text, facets, createdAt, url,
 //         images: [{path, alt}], external, quote: {handle,text}, counts }
@@ -156,11 +209,12 @@ export function renderTileHtml(post, opts, ref = (p) => p) {
 <meta name="description" content="${esc(desc)}">
 <style>${css}</style></head>
 <body><article class="frame">
-<div class="head">${av}<div class="names"><div class="dn">${esc(name)}</div><div class="hd">@${esc(post.handle)}</div></div></div>
-<p class="text">${richText(post.text, post.facets)}</p>
+${o.style === "geocities" ? `<div class="banner"><span>★ ~*~ WELCOME TO MY HOMEPAGE ~*~ ★ you are reading a skeet by ${esc(name)} ★ SIGN MY GUESTBOOK ★</span></div><div class="blink">NEW!!! NEW!!! NEW!!!</div>` : ""}<div class="head">${av}<div class="names"><div class="dn">${esc(name)}</div><div class="hd">@${esc(post.handle)}</div></div></div>
+<p class="text">${o.style === "ransom" ? ransomize(richText(post.text, post.facets)) : richText(post.text, post.facets)}</p>
 ${imgs}${ext}${quote}
 <div class="meta">${stats}${when}</div>
 ${src}
+${o.style === "geocities" ? `<span class="counter">you are visitor number <b>${String((c.likes || 0) * 7 + (c.reposts || 0) * 3 + 1337).padStart(6, "0")}</b></span><div class="under">🚧 UNDER CONSTRUCTION 🚧</div>` : ""}
 </article>
 <script type="module">try{const s=await import("/.well-known/"+"web-tiles/size.js");if(s.fitContent)s.fitContent()}catch{}</script>
 </body></html>
