@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>posttile — turn a bluesky post into a web tile</title>
+    <meta name="description" content="Paste a Bluesky post link, pick a look, and download it as a webtiles .tile you can publish or share." />
+    <meta property="og:title" content="posttile — a bluesky post, as a web tile" />
+    <meta property="og:description" content="Paste a post link, pick a look, download a .tile." />
+    <meta property="og:image" content="https://posttile.bisks.net/og.png" />
+    <meta property="og:url" content="https://posttile.bisks.net/" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      :root { --bg:#0c0c0f; --panel:#15151a; --line:#2a2a32; --ink:#f0f0f4; --dim:#9a9aa8; --accent:#8ab4ff; --err:#ff8a80; }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; }
+      body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.55; }
+      .wrap { max-width: 980px; margin: 0 auto; padding: 3rem 1.1rem 4rem; }
+      header { text-align: center; margin-bottom: 1.6rem; }
+      h1 { font-size: clamp(1.9rem, 8vw, 2.6rem); margin: 0 0 .5rem; letter-spacing: -.02em; }
+      h1 .tag { color: var(--accent); }
+      header p { color: var(--dim); max-width: 52ch; margin: 0 auto; font-size: .95rem; }
+      a { color: var(--accent); }
+      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem; margin-bottom: 1rem; }
+      label.field, .lbl { display: block; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin-bottom: .4rem; }
+      .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+      input[type="text"] { flex: 1; min-width: 16ch; font: inherit; padding: .6rem .75rem; border: 1px solid var(--line); background: #0a0a0d; color: var(--ink); border-radius: 8px; }
+      input:focus-visible { outline: none; border-color: var(--accent); }
+      button, a.btn { font: inherit; font-weight: 700; font-size: .9rem; padding: .6rem .95rem; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-block; }
+      button:hover:not(:disabled), a.btn:hover { border-color: var(--accent); }
+      button:disabled { opacity: .4; cursor: default; }
+      .primary { background: var(--accent); border-color: var(--accent); color: #07101f; }
+      .status { font-size: .85rem; color: var(--dim); margin-top: .7rem; min-height: 1.3em; }
+      .status.err { color: var(--err); }
+      .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 1rem; align-items: start; }
+      @media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+      .styles { display: grid; grid-template-columns: 1fr 1fr; gap: .45rem; margin-bottom: 1rem; }
+      .style { text-align: left; padding: .5rem .6rem; font-weight: 600; }
+      .style small { display: block; font-weight: 400; color: var(--dim); font-size: .72rem; }
+      .style[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      .opts { display: grid; gap: .45rem; font-size: .88rem; color: var(--dim); }
+      .opts label { display: flex; gap: .5rem; align-items: center; }
+      #preview { width: 100%; height: 560px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+      .actions { margin-top: .8rem; justify-content: center; }
+      .fine { font-size: .8rem; color: var(--dim); margin-top: .7rem; }
+      code { background: #0a0a0d; border: 1px solid var(--line); padding: .05rem .3rem; border-radius: 4px; font-size: .82rem; }
+      footer { margin-top: 2rem; color: var(--dim); font-size: .78rem; text-align: center; }
+      footer a { color: var(--dim); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1><span class="tag">post</span>tile</h1>
+        <p>paste a bluesky post link, pick how it should look, and download it as a <a href="https://webtil.es" target="_blank" rel="noopener">web tile</a> — a tiny self-contained page that runs sandboxed, offline, anywhere tiles do.</p>
+      </header>
+
+      <section class="panel">
+        <form id="form">
+          <label class="field" for="url">bluesky post link</label>
+          <div class="row">
+            <input id="url" type="text" placeholder="https://bsky.app/profile/…/post/…" autocomplete="off" autocapitalize="none" spellcheck="false" />
+            <button class="primary" id="go" type="submit">make tile</button>
+          </div>
+          <div class="status" id="status" role="status"></div>
+        </form>
+      </section>
+
+      <div class="layout" id="studio" hidden>
+        <section class="panel">
+          <span class="lbl">look</span>
+          <div class="styles" id="styles"></div>
+          <span class="lbl">options</span>
+          <div class="opts">
+            <label><input type="checkbox" id="oImages" checked /> include images</label>
+            <label><input type="checkbox" id="oFull" /> full-size images (bigger file)</label>
+            <label><input type="checkbox" id="oStats" checked /> like / repost counts</label>
+            <label><input type="checkbox" id="oDate" checked /> date</label>
+            <label><input type="checkbox" id="oSource" checked /> link back to the original post</label>
+            <label><input type="color" id="oAccent" value="#1083fe" /> accent colour <button type="button" id="accentReset">reset</button></label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <span class="lbl">preview <span id="size"></span></span>
+          <iframe id="preview" title="tile preview" sandbox=""></iframe>
+          <div class="row actions">
+            <button class="primary" id="dlTile" type="button">download .tile</button>
+            <button id="dlZip" type="button">download folder (.zip)</button>
+            <button id="dlHtml" type="button">index.html only</button>
+            <a class="btn" id="intent" href="#" target="_blank" rel="noopener">post about it</a>
+          </div>
+          <p class="fine">
+            Open the <code>.tile</code> in <a href="https://make.webtil.es/" target="_blank" rel="noopener">Blastile</a>, or publish it with
+            <code>npx @dasl/atile publish -s ./folder</code> (unzip the folder form first) and it appears on
+            <a href="https://appmosphe.re/" target="_blank" rel="noopener">appmosphe.re</a>.
+          </p>
+        </section>
+      </div>
+
+      <footer>
+        built from <a href="https://dasl.ing/tiles.html" target="_blank" rel="noopener">the tiles spec</a>; everything happens in your browser
+        · <a href="https://rateyourbuild.bisks.net/site/posttile" target="_blank" rel="noopener">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
