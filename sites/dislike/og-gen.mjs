@@ -1,9 +1,9 @@
-// Generates public/og.png — the Open Graph card for dislike. Hand-drawn SVG at
+// Generates public/og-card.png — the Open Graph card for dislike. Hand-drawn SVG at
 // the canonical 1200x630, rasterised with @resvg/resvg-js (no system fonts on
 // this box, so the font is bundled in ./fonts).
 //
 //   npm install @resvg/resvg-js --no-save   # one-time, not a project dependency
-//   node og-gen.mjs                         # writes ./public/og.png
+//   node og-gen.mjs                         # writes ./public/og-card.png
 
 import { Resvg } from "@resvg/resvg-js";
 import { writeFileSync } from "node:fs";
@@ -50,6 +50,6 @@ const r = new Resvg(svg, {
   font: { fontFiles: [new URL("./fonts/JetBrainsMono.ttf", import.meta.url).pathname], loadSystemFonts: false, defaultFontFamily: "JetBrains Mono" },
 });
 const png = r.render().asPng();
-const out = new URL("./public/og.png", import.meta.url).pathname;
+const out = new URL("./public/og-card.png", import.meta.url).pathname;
 writeFileSync(out, png);
 console.log("wrote", out, png.length, "bytes");

@@ -82,8 +82,10 @@ async function undo(rec) {
 
 function showShare(post) {
   // The post URL makes bluesky embed the post as a quote; the bare site
-  // domain after it becomes a link facet.
-  const text = `👎 disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}\n\ndislike.bisks.net`;
+  // domain after it becomes a link facet. The ?c=2 query is a fresh URL for
+  // bluesky's card fetcher, which caches the preview per URL and had cached
+  // the old blank og image for the bare domain.
+  const text = `👎 disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}\n\nhttps://dislike.bisks.net/?c=2`;
   const intent = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
   const copy = el("button", { type: "button", className: "small", textContent: "copy" });
   copy.addEventListener("click", async () => {
