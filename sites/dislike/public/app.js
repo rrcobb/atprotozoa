@@ -81,11 +81,29 @@ async function undo(rec) {
 }
 
 function showShare(post) {
-  const text = `👎 I just disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}\n\nthe dislike button, as a lexicon: https://dislike.bisks.net/`;
-  $("#preview").append(el("div", { className: "row" }, el("a", {
-    href: "https://bsky.app/intent/compose?text=" + encodeURIComponent(text),
-    target: "_blank", rel: "noopener", textContent: "share this on bluesky →",
-  })));
+  // The post URL makes bluesky embed the post as a quote; the bare site
+  // domain after it becomes a link facet.
+  const text = `👎 disliked a post by @${post.author.handle}\n\n${postLink(post.uri)}\n\ndislike.bisks.net`;
+  const intent = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
+  const copy = el("button", { type: "button", className: "small", textContent: "copy" });
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = "copied ✓";
+    } catch { copy.textContent = "copy failed"; }
+    setTimeout(() => (copy.textContent = "copy"), 1800);
+  });
+  const row = el("div", { className: "row share" },
+    el("a", { className: "sharebtn", href: intent, target: "_blank", rel: "noopener", textContent: "post it to bluesky" }),
+  );
+  if (navigator.share) {
+    const more = el("button", { type: "button", className: "small", textContent: "share…" });
+    more.addEventListener("click", () => navigator.share({ text, url: "https://dislike.bisks.net/" }).catch(() => {}));
+    row.append(more);
+  }
+  row.append(copy);
+  $("#preview").querySelector(".share")?.remove();
+  $("#preview").append(row);
 }
 
 async function renderMine() {
