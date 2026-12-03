@@ -1,9 +1,13 @@
 // satoshiwatch: poll mempool.space for spends from a watchlist of early coinbase outputs.
-const API = "https://mempool.space/api";
+// Two public mirrors with the same esplora API; a slow or failing one hands off to the other.
+const APIS = ["https://mempool.space/api", "https://blockstream.info/api"];
 // A full sweep is one request per watched address, so rechecks are spaced out to stay polite to the public API.
 const RECHECK_MS = 600000;
-// Concurrency of 4 keeps us polite to the public API (a request-rate limit, not a data cap).
-const CONCURRENCY = 4;
+// 6 matches the browser's per-host connection limit, so more would only queue (a connection limit, not a data cap).
+const CONCURRENCY = 6;
+// A request that has neither answered nor failed in 8s is treated as hung and retried elsewhere.
+const TIMEOUT_MS = 8000;
+const CACHE_KEY = "satoshiwatch:last";
 
 const $ = (id) => document.getElementById(id);
 const fmtBtc = (sats) => (sats / 1e8).toLocaleString(undefined, { maximumFractionDigits: 2 });
@@ -14,10 +18,14 @@ let busy = false;
 
 async function getJson(path) {
   for (let i = 0; i < 4; i++) {
-    const r = await fetch(API + path);
-    if (r.ok) return r.json();
-    if (r.status !== 429 && r.status < 500) throw new Error(path + " " + r.status);
-    await new Promise((res) => setTimeout(res, 1000 * (i + 1)));
+    try {
+      const r = await fetch(APIS[i % APIS.length] + path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (r.ok) return await r.json();
+      if (r.status !== 429 && r.status < 500) throw new Error(path + " " + r.status);
+    } catch (e) {
+      if (/ [34]\d\d$/.test(e.message) && !/ 429$/.test(e.message)) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 300 * (i + 1)));
   }
   throw new Error(path + " failed");
 }
@@ -88,6 +96,54 @@ function shareLink(moved) {
   return "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
 }
 
+// Paints the verdict from whatever has been checked so far, so a spend shows up the moment it is found.
+let spendsFor = new Set();
+async function paint(done, failed, final) {
+  const checked = watch.filter((w) => w.checked);
+  const moved = watch.filter((w) => w.spent);
+  $("n-watched").textContent = watch.length;
+  $("n-btc").textContent = fmtBtc(watch.reduce((a, w) => a + (w.balance || 0), 0));
+  $("n-moved").textContent = moved.length;
+  const v = $("verdict");
+  document.body.classList.toggle("moved", moved.length > 0);
+  if (moved.length) {
+    v.textContent = "o fug";
+    v.className = "verdict fug";
+    $("sub").textContent = `${moved.length} watched ${moved.length === 1 ? "address has" : "addresses have"} spent coins.`;
+    $("share").href = shareLink(true);
+    const key = moved.map((w) => w.address).join();
+    if (!spendsFor.has(key)) {
+      spendsFor.add(key);
+      const spends = (await Promise.all(moved.map((w) => spendingTxs(w).catch(() => [])))).flat();
+      renderTxs(spends);
+    }
+    $("alert").hidden = false;
+    document.title = "o fug — satoshiwatch";
+  } else if (!final) {
+    v.textContent = "checking…";
+    v.className = "verdict checking";
+    $("sub").textContent = `checked ${checked.length} of ${watch.length} addresses, none moved so far.`;
+  } else if (failed === watch.length) {
+    v.textContent = "can't tell";
+    v.className = "verdict checking";
+    $("sub").textContent = "couldn't reach mempool.space or blockstream.info. will retry.";
+  } else {
+    v.textContent = "all quiet";
+    v.className = "verdict quiet";
+    $("sub").textContent = failed
+      ? `no watched coins have moved (${failed} lookups failed; retrying next round).`
+      : "no watched coins have moved. it rechecks every ten minutes while this tab is open.";
+    $("alert").hidden = true;
+  }
+  if (final) {
+    $("last").textContent = new Date().toLocaleTimeString();
+    if (checked.length) {
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(watch.map((w) => [w.address, w.spent, w.balance, w.checked]))); } catch {}
+    }
+  }
+  renderList();
+}
+
 async function run() {
   if (busy) return;
   busy = true;
@@ -95,39 +151,13 @@ async function run() {
   let done = 0, failed = 0;
   try {
     await pool(watch, CONCURRENCY, async (w) => {
-      try { await checkAddress(w); } catch { failed++; }
+      try { await checkAddress(w); w.checked = true; } catch { failed++; }
       done++;
       $("bar-fill").style.width = (100 * done / watch.length) + "%";
+      // Surface a spend immediately; otherwise repaint cheaply every few lookups.
+      if (w.spent || done % 5 === 0) await paint(done, failed, false);
     });
-    const moved = watch.filter((w) => w.spent);
-    $("n-watched").textContent = watch.length;
-    $("n-btc").textContent = fmtBtc(watch.reduce((a, w) => a + (w.balance || 0), 0));
-    $("n-moved").textContent = moved.length;
-    $("last").textContent = new Date().toLocaleTimeString();
-    $("share").href = shareLink(moved.length > 0);
-    const v = $("verdict");
-    document.body.classList.toggle("moved", moved.length > 0);
-    if (moved.length) {
-      v.textContent = "o fug";
-      v.className = "verdict fug";
-      $("sub").textContent = `${moved.length} watched ${moved.length === 1 ? "address has" : "addresses have"} spent coins.`;
-      const spends = (await Promise.all(moved.map((w) => spendingTxs(w).catch(() => [])))).flat();
-      renderTxs(spends);
-      $("alert").hidden = false;
-      document.title = "o fug — satoshiwatch";
-    } else if (failed === watch.length) {
-      v.textContent = "can't tell";
-      v.className = "verdict checking";
-      $("sub").textContent = "couldn't reach mempool.space. will retry.";
-    } else {
-      v.textContent = "all quiet";
-      v.className = "verdict quiet";
-      $("sub").textContent = failed
-        ? `no watched coins have moved (${failed} lookups failed; retrying next round).`
-        : "no watched coins have moved. it rechecks every ten minutes while this tab is open.";
-      $("alert").hidden = true;
-    }
-    renderList();
+    await paint(done, failed, true);
   } finally {
     busy = false;
     $("recheck").disabled = false;
@@ -138,7 +168,13 @@ async function main() {
   $("recheck").addEventListener("click", run);
   watch = await (await fetch("data/watchlist.json")).json();
   $("n-watched").textContent = watch.length;
+  // Show the previous sweep's numbers straight away while the fresh one runs.
+  try {
+    const c = new Map(JSON.parse(localStorage.getItem(CACHE_KEY) || "[]").map((r) => [r[0], r]));
+    for (const w of watch) { const r = c.get(w.address); if (r) { w.spent = r[1]; w.balance = r[2]; w.checked = r[3]; } }
+  } catch {}
   renderList();
+  if (watch.some((w) => w.checked)) await paint(0, 0, false);
   await run();
   setInterval(run, RECHECK_MS);
 }
