@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>only the lonely — a Bluesky feed of your follows' posts with zero likes</title>
+<meta name="description" content="A subscribable Bluesky feed: recent posts from people you follow that nobody has liked yet. Evaluated live, nothing stored." />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="only the lonely" />
+<meta property="og:description" content="a Bluesky feed of your follows' posts with zero likes. go be the first." />
+<meta property="og:image" content="https://onlythelonely.bisks.net/og.png" />
+<meta property="og:url" content="https://onlythelonely.bisks.net/" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="only the lonely" />
+<meta name="twitter:description" content="a Bluesky feed of your follows' posts with zero likes." />
+<meta name="twitter:image" content="https://onlythelonely.bisks.net/og.png" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0d;
+    --panel: #141418;
+    --border: rgba(255,255,255,0.12);
+    --text: #f2f2f2;
+    --dim: #9a9aa2;
+    --accent: #7dd3fc;
+    --in-net: #86efac;
+    --out-net: #fca5a5;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 3rem 1.25rem 5rem;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 0.35rem;
+    letter-spacing: -0.02em;
+  }
+  .tagline {
+    color: var(--dim);
+    margin: 0 0 2rem;
+  }
+  a { color: var(--accent); }
+  section {
+    margin-bottom: 2.25rem;
+  }
+  h2 {
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--dim);
+    margin: 0 0 0.75rem;
+  }
+  p { margin: 0 0 0.9rem; }
+  code {
+    background: rgba(255,255,255,0.08);
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    font-size: 0.92em;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.1rem 1.2rem;
+  }
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .pipeline li {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.85rem;
+  }
+  .pipeline li::after {
+    content: "→";
+    margin-left: 0.6rem;
+    color: var(--dim);
+  }
+  .pipeline li:last-child::after { content: ""; margin: 0; }
+
+  .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+  input[type="text"] {
+    flex: 1;
+    min-width: 180px;
+    background: #0f0f12;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0.6rem 0.75rem;
+    border-radius: 8px;
+    font: inherit;
+  }
+  button {
+    background: var(--accent);
+    color: #051018;
+    border: none;
+    padding: 0.6rem 1rem;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button.secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    font-weight: 600;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .status { color: var(--dim); font-size: 0.9rem; margin-top: 0.6rem; min-height: 1.2em; }
+  .status.err { color: var(--out-net); }
+  .status.ok { color: var(--in-net); }
+
+  #preview-list { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 1rem; }
+  .post {
+    display: flex;
+    gap: 0.7rem;
+    padding: 0.7rem 0.8rem;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .post img.avatar {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(255,255,255,0.1); flex: none; object-fit: cover;
+  }
+  .post .body { min-width: 0; flex: 1; }
+  .post .who { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap; }
+  .post .name { font-weight: 700; }
+  .post .handle { color: var(--dim); font-size: 0.85em; }
+  .post .badge {
+    font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 0.1em 0.5em; border-radius: 999px; border: 1px solid var(--border);
+  }
+  .post .badge.in { color: var(--in-net); border-color: var(--in-net); }
+  .post .badge.out { color: var(--out-net); border-color: var(--out-net); }
+  .post .text { margin: 0.25rem 0 0.35rem; white-space: pre-wrap; word-break: break-word; }
+  .post .stats { color: var(--dim); font-size: 0.82rem; }
+  .post a.permalink { color: inherit; text-decoration: none; }
+  .post a.permalink:hover .text { text-decoration: underline; }
+
+  footer {
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    color: var(--dim);
+    font-size: 0.85rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+  }
+  footer a { color: var(--dim); }
+  footer a:hover { color: var(--accent); }
+  .post .stats { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>only the lonely<span id="secret-cee" style="cursor:pointer">.</span></h1>
+  <p class="tagline">your follows' posts with zero likes. newest first. go be the first.</p>
+
+  <section class="card">
+    <h2>what this is</h2>
+    <p>A real, subscribable Bluesky feed. Each time it loads, it reads who you follow, looks at
+      their recent top-level posts, and keeps the ones nobody has liked yet (posts from the last
+      14 days; reposts and replies are skipped). Nothing is stored; every load asks the public
+      AppView fresh.</p>
+    <p>Large follow lists are sampled: each load reads up to 800 follows and checks a rotating
+      40 of those accounts, because a Worker request has a hard subrequest ceiling. The sample
+      changes every 15 minutes, so refreshing over time reaches everyone you follow.</p>
+  </section>
+
+  <section class="card">
+    <h2>try it</h2>
+    <p class="status" id="signin-status">sign in to preview it over your own follows.</p>
+    <div class="row">
+      <input type="text" id="signin-handle" placeholder="your.bsky.social" autocomplete="off" />
+      <button id="signin-btn">sign in</button>
+    </div>
+    <div id="signed-in-row" class="row" hidden style="margin-top:0.6rem;">
+      <span class="status ok" id="signed-in-as"></span>
+      <button class="secondary" id="publish-btn">publish this feed to your account</button>
+      <button class="secondary" id="signout-btn">sign out</button>
+    </div>
+    <p class="status" id="publish-status"></p>
+    <div id="preview-list"></div>
+    <div class="row" style="margin-top:0.9rem">
+      <button class="secondary" id="load-more-btn" hidden>load more</button>
+      <span class="status" id="preview-status"></span>
+    </div>
+  </section>
+
+  <footer>
+    <a href="https://bsky.app/intent/compose?text=only%20the%20lonely%3A%20a%20Bluesky%20feed%20of%20your%20follows%27%20posts%20with%20zero%20likes%20%E2%80%94%20https%3A%2F%2Fonlythelonely.bisks.net%2F" target="_blank" rel="noopener">share on bluesky</a>
+    <a href="https://github.com/rrcobb/atprotozoa/blob/main/sites/onlythelonely/src/index.ts" target="_blank" rel="noopener">source</a>
+    <a href="https://rateyourbuild.bisks.net/site/onlythelonely">rate this on rateyourbuild →</a>
+    <a href="https://nanofomo.bisks.net/">November is #NaNoFoMo: pledge not to foom →</a>
+    <a href="https://bisks.net">bisks.net</a>
+  </footer>
+</main>
+
+<script src="/lib/handle-typeahead.js"></script>
+<script type="module">
+  import { login, completeLoginIfCallback, getSession, clearSession } from "/lib/oauth.js";
+  import { publishFeedGenerator } from "/lib/publish.js";
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    signinHandle: $("signin-handle"), signinBtn: $("signin-btn"), signinStatus: $("signin-status"),
+    signedInRow: $("signed-in-row"), signedInAs: $("signed-in-as"), publishBtn: $("publish-btn"),
+    publishStatus: $("publish-status"), signoutBtn: $("signout-btn"), previewList: $("preview-list"),
+    previewStatus: $("preview-status"), loadMoreBtn: $("load-more-btn"),
+  };
+
+  attachHandleTypeahead(els.signinHandle);
+
+  $("secret-cee").addEventListener("click", () => {
+    els.signinHandle.value = "@cee.wtf";
+    els.signinHandle.dispatchEvent(new Event("input", { bubbles: true }));
+    els.signinHandle.dispatchEvent(new Event("change", { bubbles: true }));
+    els.signinHandle.focus();
+  });
+
+  let session = null;
+  let cursor;
+
+  async function refreshSigninUI() {
+    session = await getSession();
+    const on = !!session;
+    els.signinStatus.hidden = on;
+    els.signinBtn.hidden = on;
+    els.signinHandle.hidden = on;
+    els.signedInRow.hidden = !on;
+    if (on) els.signedInAs.textContent = `signed in as @${session.handle}`;
+  }
+
+  els.signinBtn.addEventListener("click", async () => {
+    const handle = els.signinHandle.value.trim().replace(/^@/, "");
+    if (!handle) return;
+    els.signinBtn.disabled = true;
+    els.signinStatus.className = "status";
+    els.signinStatus.textContent = "redirecting to your PDS…";
+    try {
+      await login(handle);
+    } catch (err) {
+      els.signinBtn.disabled = false;
+      els.signinStatus.className = "status err";
+      els.signinStatus.textContent = err.message || String(err);
+    }
+  });
+
+  els.signoutBtn.addEventListener("click", async () => {
+    await clearSession();
+    await refreshSigninUI();
+    els.previewList.innerHTML = "";
+    els.loadMoreBtn.hidden = true;
+    els.previewStatus.textContent = "";
+  });
+
+  els.publishBtn.addEventListener("click", async () => {
+    if (!session) return;
+    els.publishBtn.disabled = true;
+    els.publishStatus.className = "status";
+    els.publishStatus.textContent = "publishing…";
+    try {
+      const result = await publishFeedGenerator(session);
+      els.publishStatus.className = "status ok";
+      const addUrl = `https://bsky.app/profile/${session.did}/feed/onlythelonely`;
+      els.publishStatus.innerHTML = result.alreadyPublished
+        ? `already published — <a href="${addUrl}" target="_blank" rel="noopener">open it in Bluesky</a>`
+        : `published! <a href="${addUrl}" target="_blank" rel="noopener">open it in Bluesky</a> to add it to your feeds.`;
+    } catch (err) {
+      els.publishStatus.className = "status err";
+      els.publishStatus.textContent = err.message || String(err);
+    } finally {
+      els.publishBtn.disabled = false;
+    }
+  });
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  async function hydratePosts(uris) {
+    const out = [];
+    // getPosts takes at most 25 uris per call.
+    for (let i = 0; i < uris.length; i += 25) {
+      const qs = uris.slice(i, i + 25).map((u) => `uris=${encodeURIComponent(u)}`).join("&");
+      const res = await fetch(`https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?${qs}`);
+      if (!res.ok) continue;
+      out.push(...((await res.json()).posts || []));
+    }
+    const byUri = new Map(out.map((p) => [p.uri, p]));
+    return uris.map((u) => byUri.get(u)).filter(Boolean);
+  }
+
+  function renderPost(post) {
+    const a = post.author || {};
+    const url = `https://bsky.app/profile/${a.did}/post/${post.uri.split("/").pop()}`;
+    const div = document.createElement("div");
+    div.className = "post";
+    div.innerHTML = `
+      <img class="avatar" ${a.avatar ? `src="${escapeHtml(a.avatar)}"` : ""} alt="" onerror="this.style.visibility='hidden'" />
+      <div class="body">
+        <a class="permalink" href="${url}" target="_blank" rel="noopener">
+          <div class="who">
+            <span class="name">${escapeHtml(a.displayName || a.handle || "")}</span>
+            <span class="handle">@${escapeHtml(a.handle || "")}</span>
+          </div>
+          <div class="text">${escapeHtml(post.record?.text || "")}</div>
+        </a>
+        <div class="stats">♥ ${post.likeCount || 0} · be the first</div>
+      </div>`;
+    return div;
+  }
+
+  async function loadPreview(reset) {
+    if (!session) return;
+    if (reset) {
+      els.previewList.innerHTML = "";
+      cursor = undefined;
+    }
+    els.previewStatus.className = "status";
+    els.previewStatus.textContent = "reading your follows…";
+    els.loadMoreBtn.disabled = true;
+    try {
+      const params = new URLSearchParams({ feed: "onlythelonely", limit: "15", did: session.did });
+      if (cursor) params.set("cursor", cursor);
+      const res = await fetch(`/xrpc/app.bsky.feed.getFeedSkeleton?${params}`);
+      if (!res.ok) throw new Error(`skeleton fetch failed (${res.status})`);
+      const skeleton = await res.json();
+      cursor = skeleton.cursor;
+      const posts = await hydratePosts((skeleton.feed || []).map((f) => f.post));
+      for (const post of posts) els.previewList.appendChild(renderPost(post));
+      els.previewStatus.textContent = els.previewList.children.length
+        ? `${els.previewList.children.length} lonely posts`
+        : "nothing lonely right now — everyone you follow is loved. try again later.";
+      els.loadMoreBtn.hidden = !cursor;
+    } catch (err) {
+      els.previewStatus.className = "status err";
+      els.previewStatus.textContent = err.message || String(err);
+    } finally {
+      els.loadMoreBtn.disabled = false;
+    }
+  }
+
+  els.loadMoreBtn.addEventListener("click", () => loadPreview(false));
+
+  (async () => {
+    try {
+      const s = await completeLoginIfCallback();
+      if (s) session = s;
+    } catch (err) {
+      els.signinStatus.className = "status err";
+      els.signinStatus.textContent = err.message || String(err);
+    }
+    await refreshSigninUI();
+    loadPreview(true);
+  })();
+</script>
+</body>
+</html>
