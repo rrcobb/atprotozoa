@@ -16,18 +16,44 @@ const short = (s) => s.slice(0, 10) + "…" + s.slice(-8);
 let watch = [];
 let busy = false;
 
+// Why lookups fail, tallied per sweep so the page can say so instead of just "N failed".
+let reasons = {};
+const tally = (k) => { reasons[k] = (reasons[k] || 0) + 1; };
+// An API that answered 429 (or was unreachable) sits out briefly so retries go to the other mirror
+// instead of hammering a mirror that is already rate-limiting this IP.
+const coolUntil = APIS.map(() => 0);
+const ATTEMPTS = 6;
+
 async function getJson(path) {
-  for (let i = 0; i < 4; i++) {
-    try {
-      const r = await fetch(APIS[i % APIS.length] + path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (r.ok) return await r.json();
-      if (r.status !== 429 && r.status < 500) throw new Error(path + " " + r.status);
-    } catch (e) {
-      if (/ [34]\d\d$/.test(e.message) && !/ 429$/.test(e.message)) throw e;
+  let last = "failed";
+  for (let i = 0; i < ATTEMPTS; i++) {
+    // Prefer an API that isn't cooling down; if both are, take the one that recovers first.
+    const now = Date.now();
+    let k = (i + path.length) % APIS.length;
+    if (coolUntil[k] > now) {
+      const alt = APIS.findIndex((_, j) => coolUntil[j] <= now);
+      k = alt >= 0 ? alt : coolUntil.indexOf(Math.min(...coolUntil));
     }
-    await new Promise((res) => setTimeout(res, 300 * (i + 1)));
+    try {
+      const r = await fetch(APIS[k] + path, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (r.ok) return await r.json();
+      if (r.status === 429 || r.status >= 500) {
+        last = r.status === 429 ? "rate limited (429)" : "server error (" + r.status + ")";
+        coolUntil[k] = Date.now() + (r.status === 429 ? 5000 : 2000);
+      } else {
+        tally("http " + r.status);
+        throw Object.assign(new Error(path + " " + r.status), { fatal: true });
+      }
+    } catch (e) {
+      if (e.fatal) throw e;
+      // A 429 from mempool.space often carries no CORS headers, so the browser reports it as a bare network error.
+      last = e.name === "TimeoutError" ? "timed out" : "blocked or rate limited";
+      coolUntil[k] = Date.now() + 4000;
+    }
+    await new Promise((res) => setTimeout(res, 400 * 2 ** i));
   }
-  throw new Error(path + " failed");
+  tally(last);
+  throw new Error(path + " " + last);
 }
 
 async function pool(items, n, fn) {
@@ -126,12 +152,12 @@ async function paint(done, failed, final) {
   } else if (failed === watch.length) {
     v.textContent = "can't tell";
     v.className = "verdict checking";
-    $("sub").textContent = "couldn't reach mempool.space or blockstream.info. will retry.";
+    $("sub").textContent = `couldn't reach mempool.space or blockstream.info (${Object.keys(reasons).join(", ") || "no answer"}). will retry.`;
   } else {
     v.textContent = "all quiet";
     v.className = "verdict quiet";
     $("sub").textContent = failed
-      ? `no watched coins have moved (${failed} lookups failed; retrying next round).`
+      ? `no watched coins have moved (${failed} of ${watch.length} lookups failed: ${Object.entries(reasons).map(([k, n]) => n + " " + k).join(", ")}; retrying next round).`
       : "no watched coins have moved. it rechecks every ten minutes while this tab is open.";
     $("alert").hidden = true;
   }
@@ -149,14 +175,27 @@ async function run() {
   busy = true;
   $("recheck").disabled = true;
   let done = 0, failed = 0;
+  reasons = {};
   try {
     await pool(watch, CONCURRENCY, async (w) => {
-      try { await checkAddress(w); w.checked = true; } catch { failed++; }
+      w.checkedNow = false;
+      try { await checkAddress(w); w.checked = true; w.checkedNow = true; } catch { failed++; }
       done++;
       $("bar-fill").style.width = (100 * done / watch.length) + "%";
       // Surface a spend immediately; otherwise repaint cheaply every few lookups.
       if (w.spent || done % 5 === 0) await paint(done, failed, false);
     });
+    // Second pass over whatever failed, gently (2 at a time) after the mirrors have had a moment to cool off.
+    const retry = watch.filter((w) => !w.checkedNow);
+    if (retry.length) {
+      await new Promise((res) => setTimeout(res, 3000));
+      failed = 0;
+      reasons = {};
+      await pool(retry, 2, async (w) => {
+        try { await checkAddress(w); w.checked = true; w.checkedNow = true; } catch { failed++; }
+        if (w.spent) await paint(done, failed, false);
+      });
+    }
     await paint(done, failed, true);
   } finally {
     busy = false;
