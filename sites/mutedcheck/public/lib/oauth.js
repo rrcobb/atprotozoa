@@ -337,7 +337,15 @@ function cleanUrl() {
 // with the same nonce-retry dance as the initial token exchange. Mutates and
 // persists `session` in place. Throws if the refresh token is itself dead (the
 // caller should then send the user back through login).
-export async function refreshSession(session) {
+// Single-flight: refresh tokens rotate, so two concurrent refreshes would burn
+// the token and the loser gets a 400.
+let refreshing = null;
+export function refreshSession(session) {
+  if (!refreshing) refreshing = doRefresh(session).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function doRefresh(session) {
   const dpop = await deserializeDPoPKeyPair(session.dpop);
   const body = new URLSearchParams({
     grant_type: "refresh_token",
@@ -358,7 +366,9 @@ export async function refreshSession(session) {
     if (nonce) res = await attempt(nonce);
   }
   if (!res.ok) {
-    throw new Error(`session refresh failed (${res.status}) — please sign in again`);
+    const err = new Error(`session refresh failed (${res.status}) — please sign in again`);
+    err.refreshFailed = true;
+    throw err;
   }
   const tokens = await res.json();
   session.accessJwt = tokens.access_token;
@@ -386,7 +396,9 @@ export async function dpopFetch(session, url, options = {}) {
   // before spending a request on a guaranteed 401.
   const now = Math.floor(Date.now() / 1000);
   if (session.accessExpiresAt && session.accessExpiresAt <= now + 30) {
-    await refreshSession(session);
+    // If the refresh fails, still try the current token: the expiry we read may
+    // be wrong, and a real 401 below is handled by the invalid_token path.
+    await refreshSession(session).catch(() => {});
   }
 
   const doFetch = async (nonce) => {

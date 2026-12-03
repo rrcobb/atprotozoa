@@ -43,6 +43,11 @@ function escRegExp(s) {
 async function fetchMutedWords(sess) {
   const url = `${sess.pdsUrl.replace(/\/$/, "")}/xrpc/app.bsky.actor.getPreferences`;
   const res = await dpopFetch(sess, url, { headers: { accept: "application/json" } });
+  if (res.status === 401 || res.status === 400) {
+    const err = new Error(`getPreferences rejected (${res.status})`);
+    err.sessionDead = true;
+    throw err;
+  }
   if (!res.ok) throw new Error(`getPreferences failed (${res.status})`);
   const data = await res.json();
   const now = Date.now();
@@ -221,6 +226,14 @@ async function loadMutedWords() {
     setAuthMsg("");
     renderWordsPanel();
   } catch (e) {
+    if (e.sessionDead) {
+      // stored session can't be refreshed or is rejected — drop it so the sign-in form returns
+      await clearSession();
+      session = null;
+      renderAuthBar();
+      setAuthMsg("your session expired — please sign in again", true);
+      return;
+    }
     setAuthMsg("couldn't load muted words: " + (e.message || e), true);
   }
 }
@@ -247,7 +260,7 @@ function renderAuthBar() {
     `;
     const handleInput = document.getElementById("signinHandle");
     const go = async () => {
-      const h = handleInput.value.trim();
+      const h = handleInput.value.trim().replace(/^@+/, "");
       if (!h) return;
       setAuthMsg("redirecting to your PDS…");
       try {
