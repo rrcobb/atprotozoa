@@ -9,12 +9,11 @@
 // Dedicated subdomain, served at the root, so MOUNT is always "".
 //
 // mutedcheck never writes anything — it signs you in only to read your own
-// muted-words list via app.bsky.actor.getPreferences. Unlike getMutes (which
-// is AppView state proxied through the PDS, hence sibling sites' `?aud=...`),
-// preferences are explicitly PDS-private and never synced to the AppView
-// (see the lexicon doc), so this call goes straight to the user's own PDS
-// with no atproto-proxy header — no `aud` on the scope. No repo: grants, no
-// blob: grants.
+// muted-words list via app.bsky.actor.getPreferences. The call goes straight
+// to the user's own PDS with no atproto-proxy header, but the PDS still checks
+// the rpc: grant against an aud (the AppView's), and a grant with no aud made
+// it answer 403. `?aud=*` matches whichever aud the PDS checks. No repo:
+// grants, no blob: grants.
 //
 // If narrow rpc: scope ever gets rejected by a user's PDS as invalid_scope,
 // the safe fallback is reverting this SCOPE and client-metadata.json's scope
@@ -36,7 +35,7 @@ const ORIGIN = location.origin; // https://mutedcheck.bisks.net (or localhost in
 const MOUNT = ""; // canonical host is mutedcheck.bisks.net, served at the root
 export const CLIENT_ID = `${ORIGIN}${MOUNT}/client-metadata.json`;
 export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in client-metadata.json
-const SCOPE = "atproto rpc:app.bsky.actor.getPreferences";
+const SCOPE = "atproto rpc:app.bsky.actor.getPreferences?aud=*";
 
 const BSKY_PUBLIC_API = "https://api.bsky.app";
 const PLC_DIR = "https://plc.directory";
