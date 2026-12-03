@@ -33,8 +33,11 @@ import {
 
 const ORIGIN = location.origin; // https://mutedcheck.bisks.net (or localhost in dev)
 const MOUNT = ""; // canonical host is mutedcheck.bisks.net, served at the root
-export const CLIENT_ID = `${ORIGIN}${MOUNT}/client-metadata.json`;
-export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in client-metadata.json
+// The client id URL was bumped from /client-metadata.json to /oauth-client-metadata.json:
+// auth servers cache client metadata by URL, and one kept serving the earlier scope
+// (no aud) after it changed, rejecting the new scope as "not declared".
+export const CLIENT_ID = `${ORIGIN}${MOUNT}/oauth-client-metadata.json`;
+export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in oauth-client-metadata.json
 const SCOPE = "atproto rpc:app.bsky.actor.getPreferences?aud=*";
 
 const BSKY_PUBLIC_API = "https://api.bsky.app";
