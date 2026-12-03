@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>trophywall — your spam-bot kills</title>
+    <meta name="description" content="Sign in and trophywall reads your Bluesky moderation messages, keeps the reports where the account was taken down, and hangs every bot you got removed on a trophy wall with a score." />
+    <meta property="og:title" content="trophywall — your spam-bot kills" />
+    <meta property="og:description" content="Every account you reported that Bluesky took down, on one trophy wall, with a score." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://trophywall.bisks.net/" />
+    <meta property="og:image" content="https://trophywall.bisks.net/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://trophywall.bisks.net/og.png" />
+    <style>
+      :root { --bg:#14100c; --ink:#f4ead8; --muted:#a8977c; --faint:#3a2f22; --gold:#ffc83d; --gold2:#b8860b; --card:#1d1710; --bad:#ff7a66; --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace; }
+      * { box-sizing: border-box; }
+      body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--mono); font-size:15px; line-height:1.6; }
+      .wrap { max-width:860px; margin:0 auto; padding:2.5rem 1.25rem 5rem; }
+      header { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:1rem; }
+      h1 { margin:0; font-size:1.3rem; color:var(--gold); }
+      .who { font-size:.8rem; color:var(--muted); }
+      a { color:var(--gold); }
+      .who a { cursor:pointer; }
+      .intro { color:var(--muted); font-size:.9rem; max-width:60ch; }
+      input[type=text] { font:inherit; padding:.5rem .65rem; border:1px solid var(--gold2); background:#0e0b08; color:var(--ink); border-radius:3px; }
+      button { font:inherit; font-size:.85rem; padding:.55rem 1rem; border:1px solid var(--gold); background:var(--gold); color:#1a1200; border-radius:3px; cursor:pointer; font-weight:700; }
+      button:disabled { opacity:.4; cursor:default; }
+      button.ghost { background:transparent; color:var(--gold); border-color:var(--faint); font-weight:400; }
+      .bar { display:flex; gap:.5rem; margin:1rem 0; max-width:30rem; }
+      .bar input { flex:1; }
+      .status { color:var(--muted); font-size:.8rem; }
+      .err { color:var(--bad); }
+      [hidden] { display:none !important; }
+      .score { text-align:center; margin:1.5rem 0; padding:1.5rem 1rem; border:1px solid var(--gold2); border-radius:8px; background:linear-gradient(#251c0f,#17110a); }
+      .score .n { font-size:4.5rem; font-weight:800; color:var(--gold); line-height:1; }
+      .score .t { font-size:1rem; letter-spacing:.12em; text-transform:uppercase; color:var(--ink); margin-top:.4rem; }
+      .score .s { color:var(--muted); font-size:.8rem; margin-top:.3rem; }
+      .actions { display:flex; gap:.6rem; justify-content:center; flex-wrap:wrap; margin-top:1rem; }
+      .wall { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:.8rem; margin-top:1rem; }
+      .plaque { background:var(--card); border:1px solid var(--faint); border-top:3px solid var(--gold2); border-radius:6px; padding:.8rem .7rem; text-align:center; overflow:hidden; }
+      .plaque .ic { font-size:1.8rem; height:2.4rem; }
+      .plaque img { width:40px; height:40px; border-radius:50%; object-fit:cover; filter:grayscale(1); }
+      .plaque .nm { font-weight:700; font-size:.8rem; word-break:break-all; margin-top:.3rem; }
+      .plaque .dn { color:var(--muted); font-size:.72rem; }
+      .plaque .dt { color:var(--muted); font-size:.68rem; margin-top:.3rem; }
+      .picker button { display:block; margin:.3rem 0; width:100%; text-align:left; }
+      details { margin-top:2rem; color:var(--muted); font-size:.78rem; }
+      details pre { white-space:pre-wrap; background:#0e0b08; padding:.6rem; border-radius:4px; }
+      footer { margin-top:3rem; color:var(--muted); font-size:.78rem; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>tr<span onclick='var e=document.getElementById("handle");if(e){e.value="@cee.wtf";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));e.focus();}' style="cursor:pointer">o</span>phywall 🏆</h1>
+        <span class="who" id="who"></span>
+      </header>
+      <p class="intro">
+        Bluesky's moderation team DMs you when a report you filed gets resolved.
+        trophywall reads those messages, keeps the ones where the reported
+        account was <b>taken down</b>, and hangs every one on the wall. Your
+        score is the number of spam bots you got removed. Nothing leaves your
+        browser; the messages are read once and never stored.
+      </p>
+      <div id="app"></div>
+      <footer>
+        read-only access to your chat list and messages ·
+        <a href="https://rateyourbuild.bisks.net/site/trophywall">rate this on rateyourbuild →</a> ·
+        <a href="https://bisks.net">bisks.net</a>
+      </footer>
+    </div>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script type="module">
+      import { login, completeLoginIfCallback, getSession, clearSession, dpopFetch } from "./lib/oauth.js";
+      import { collectTrophies, tier } from "./lib/parse.js";
+
+      const CHAT_PROXY = "did:web:api.bsky.chat#bsky_chat";
+      const APPVIEW = "https://api.bsky.app";
+      const app = document.getElementById("app");
+      const who = document.getElementById("who");
+      const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+      let session = null;
+
+      function loginView(msg) {
+        who.textContent = "";
+        app.innerHTML = `
+          ${msg ? `<p class="err">${esc(msg)}</p>` : ""}
+          <div class="bar">
+            <input id="handle" type="text" placeholder="your bluesky handle" />
+            <button id="go">sign in with bluesky</button>
+          </div>
+          <p class="status">asks for read-only access to your chat conversations — nothing is sent or written.</p>`;
+        const input = document.getElementById("handle");
+        if (window.attachHandleTypeahead) window.attachHandleTypeahead(input);
+        const go = async () => {
+          const h = input.value.trim().replace(/^@/, "");
+          if (h) try { await login(h); } catch (e) { loginView(e.message); }
+        };
+        document.getElementById("go").onclick = go;
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      }
+
+      function signedIn() {
+        who.innerHTML = `@${esc(session.handle)} · <a id="out">sign out</a>`;
+        document.getElementById("out").onclick = async () => { await clearSession(); session = null; loginView(); };
+      }
+
+      async function chat(method, params) {
+        const qs = new URLSearchParams(params).toString();
+        const url = `${session.pdsUrl.replace(/\/$/, "")}/xrpc/${method}?${qs}`;
+        const res = await dpopFetch(session, url, { headers: { "atproto-proxy": CHAT_PROXY } });
+        if (!res.ok) {
+          const t = await res.text().catch(() => "");
+          throw new Error(`${method} failed (${res.status}) ${t.slice(0, 160)}`);
+        }
+        return res.json();
+      }
+
+      // Page to exhaustion: the cursor comes back empty at the end of history.
+      async function allConvos() {
+        const out = []; let cursor;
+        do {
+          const j = await chat("chat.bsky.convo.listConvos", { limit: "100", ...(cursor ? { cursor } : {}) });
+          out.push(...(j.convos || [])); cursor = j.cursor;
+        } while (cursor);
+        return out;
+      }
+      async function allMessages(convoId, onProgress) {
+        const out = []; let cursor;
+        do {
+          const j = await chat("chat.bsky.convo.getMessages", { convoId, limit: "100", ...(cursor ? { cursor } : {}) });
+          out.push(...(j.messages || []).filter((m) => m.text)); cursor = j.cursor;
+          onProgress(out.length);
+        } while (cursor);
+        return out;
+      }
+
+      const others = (c) => (c.members || []).filter((m) => m.did !== session.did);
+      const isMod = (m) => m.handle === "moderation.bsky.app" || /bluesky moderation/i.test(m.displayName || "");
+
+      async function scan() {
+        app.innerHTML = `<p class="status" id="prog">reading your conversations…</p>`;
+        const prog = (t) => { const p = document.getElementById("prog"); if (p) p.textContent = t; };
+        let convos;
+        try { convos = await allConvos(); } catch (e) { return loginView(`${e.message} — sign out and back in to grant chat access.`); }
+        const mod = convos.filter((c) => others(c).some(isMod));
+        if (!mod.length) return picker(convos);
+        await run(mod, prog);
+      }
+
+      function picker(convos) {
+        app.innerHTML = `
+          <p class="status">no conversation with Bluesky Moderation found. Pick the one that holds your report outcomes:</p>
+          <div class="picker">${convos.map((c, i) =>
+            `<button class="ghost" data-i="${i}">${esc(others(c).map((m) => m.displayName || m.handle).join(", ") || "(just you)")}</button>`).join("")}</div>`;
+        app.querySelectorAll("button[data-i]").forEach((b) => {
+          b.onclick = async () => {
+            app.innerHTML = `<p class="status" id="prog">reading messages…</p>`;
+            await run([convos[+b.dataset.i]], (t) => { document.getElementById("prog").textContent = t; });
+          };
+        });
+      }
+
+      async function run(convos, prog) {
+        let msgs = [];
+        try {
+          for (const c of convos) {
+            const base = msgs.length;
+            const got = await allMessages(c.id, (n) => prog(`read ${base + n} moderation messages…`));
+            msgs = msgs.concat(got);
+          }
+        } catch (e) { return loginView(e.message); }
+        const ignore = [session.did, session.handle, "moderation.bsky.app"];
+        const { trophies, skipped } = collectTrophies(msgs, ignore);
+        prog("hanging trophies…");
+        await enrich(trophies);
+        trophies.sort((a, b) => (a.sentAt < b.sentAt ? 1 : -1));
+        render(trophies, msgs.length, skipped);
+      }
+
+      // Fill in handle/did/avatar. Taken-down accounts usually vanish from the
+      // appview, so fall back to the DID document's alsoKnownAs.
+      async function enrich(ts) {
+        for (const t of ts) {
+          if (!t.did && t.handle) {
+            try {
+              const r = await fetch(`${APPVIEW}/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(t.handle)}`);
+              if (r.ok) t.did = (await r.json()).did;
+            } catch {}
+          }
+        }
+        const dids = ts.map((t) => t.did).filter(Boolean);
+        const prof = new Map();
+        for (let i = 0; i < dids.length; i += 25) {
+          try {
+            const qs = dids.slice(i, i + 25).map((d) => `actors=${encodeURIComponent(d)}`).join("&");
+            const r = await fetch(`${APPVIEW}/xrpc/app.bsky.actor.getProfiles?${qs}`);
+            if (r.ok) for (const p of (await r.json()).profiles || []) prof.set(p.did, p);
+          } catch {}
+        }
+        await Promise.all(ts.map(async (t) => {
+          const p = prof.get(t.did);
+          if (p) { t.handle = p.handle; t.displayName = p.displayName; t.avatar = p.avatar; }
+          else if (t.did?.startsWith("did:plc:") && !t.handle) {
+            try {
+              const r = await fetch(`https://plc.directory/${t.did}`);
+              if (r.ok) {
+                const aka = ((await r.json()).alsoKnownAs || []).find((a) => a.startsWith("at://"));
+                if (aka) t.handle = aka.slice(5);
+              }
+            } catch {}
+          }
+        }));
+      }
+
+      function render(ts, total, skipped) {
+        const n = ts.length;
+        const label = tier(n);
+        const date = (s) => (s ? s.slice(0, 10) : "");
+        const text = n
+          ? `I've got ${n} spam bot${n === 1 ? "" : "s"} taken down on Bluesky 🏆 (${label}). trophywall:`
+          : "";
+        const intent = `https://bsky.app/intent/compose?text=${encodeURIComponent(text + " https://trophywall.bisks.net/")}`;
+        app.innerHTML = `
+          <div class="score">
+            <div class="n">${n}</div>
+            <div class="t">${esc(label)}</div>
+            <div class="s">accounts you reported that Bluesky took down · from ${total} messages</div>
+            <div class="actions">
+              ${n ? `<a href="${intent}" target="_blank" rel="noopener"><button>share my score</button></a>` : ""}
+              <button class="ghost" id="again">rescan</button>
+            </div>
+          </div>
+          ${n ? "" : `<p class="status">no takedown outcomes found. If you do have some, open "messages considered" below to see what was skipped.</p>`}
+          <div class="wall">${ts.map((t) => `
+            <div class="plaque">
+              <div class="ic">${t.avatar ? `<img src="${esc(t.avatar)}" alt="" />` : "🗑️"}</div>
+              <div class="nm">@${esc(t.handle || t.did)}</div>
+              ${t.displayName ? `<div class="dn">${esc(t.displayName)}</div>` : ""}
+              <div class="dt">taken down · ${esc(date(t.sentAt))}</div>
+            </div>`).join("")}</div>
+          <details><summary>messages considered, not counted (${skipped.length})</summary>
+            <pre>${esc(skipped.slice(0, 200).map((m) => (m.sentAt || "").slice(0, 10) + "  " + m.text.replace(/\s+/g, " ").slice(0, 220)).join("\n"))}</pre>
+          </details>`;
+        document.getElementById("again").onclick = scan;
+      }
+
+      (async () => {
+        try { session = await completeLoginIfCallback(); } catch (e) { return loginView(e.message); }
+        if (!session) session = await getSession();
+        if (!session) return loginView();
+        signedIn();
+        scan();
+      })();
+    </script>
+  </body>
+</html>
