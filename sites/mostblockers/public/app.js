@@ -33,6 +33,14 @@ function personRow(did, right, extra) {
   return `<div class="person">${img}<span class="nm"><a href="https://bsky.app/profile/${esc(handle)}" target="_blank" rel="noopener">${esc(p && p.displayName ? p.displayName : handle)}</a> <small>@${esc(handle)}</small>${extra || ""}</span><span class="n">${right}</span></div>`;
 }
 
+// One avatar + screen name linked to the profile, for the expanded details.
+function chip(did) {
+  const p = profiles.get(did);
+  const handle = p ? p.handle : did;
+  const img = p && p.avatar ? `<img src="${esc(p.avatar)}" alt="" loading="lazy" />` : "<i></i>";
+  return `<a class="chip" href="https://bsky.app/profile/${esc(p ? p.handle : did)}" target="_blank" rel="noopener">${img}<span>${esc(p && p.displayName ? p.displayName : handle)} <small>@${esc(handle)}</small></span></a>`;
+}
+
 function render(ranked, blockedRank, handle, followCount, failed) {
   const withBlocks = ranked.filter((r) => r.n > 0);
   $("summary").textContent = withBlocks.length
@@ -41,8 +49,8 @@ function render(ranked, blockedRank, handle, followCount, failed) {
   $("failNote").textContent = failed ? `${failed} follows couldn't be read (deactivated, or a PDS that refuses browser requests), so they're missing from the ranking.` : "";
   $("board").innerHTML = withBlocks
     .map((r, i) => {
-      const names = r.blocked.map(who).join(", ");
-      return `<details class="entry"><summary>${personRow(r.did, `<b>${r.n}</b> blocked`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${esc(names)}</div></details>`;
+      const names = r.blocked.map(chip).join("");
+      return `<details class="entry"><summary>${personRow(r.did, `<b>${r.n}</b> blocked`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${names}</div></details>`;
     })
     .join("");
   $("blockedSummary").textContent = blockedRank.length
@@ -50,8 +58,8 @@ function render(ranked, blockedRank, handle, followCount, failed) {
     : `none of the accounts @${handle} follows are blocked by another of their follows.`;
   $("blockedBoard").innerHTML = blockedRank
     .map((r, i) => {
-      const names = r.blockers.map(who).join(", ");
-      return `<details class="entry"><summary>${personRow(r.did, `blocked by <b>${r.n}</b>`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${esc(names)}</div></details>`;
+      const names = r.blockers.map(chip).join("");
+      return `<details class="entry"><summary>${personRow(r.did, `blocked by <b>${r.n}</b>`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${names}</div></details>`;
     })
     .join("");
   $("results").classList.add("show");
