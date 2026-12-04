@@ -1,0 +1,482 @@
+// app.js — phantomzone.bisks.net client logic. Read-only throughout.
+//
+// Sources of the feed:
+//   - blocked accounts: app.bsky.graph.block records are public, so they're
+//     listed from the signed-in user's own PDS without auth.
+//   - muted accounts: app.bsky.graph.getMutes (DPoP, proxied to the AppView).
+//   - muted words: app.bsky.actor.getPreferences (DPoP, straight to the PDS).
+//     Each word becomes an app.bsky.feed.searchPosts query (DPoP, proxied).
+// Posts by blocked/muted accounts come from the public AppView's
+// getAuthorFeed (a post's text is public, no session needed).
+//
+// The feed is a k-way merge by time: every source keeps its fetched posts in
+// order and only drained sources fetch another page, so scrolling further
+// back never re-fetches the whole list.
+
+import { login, completeLoginIfCallback, getSession, clearSession, dpopFetch } from "/lib/oauth.js";
+
+const PUBLIC_API = "https://public.api.bsky.app";
+const APPVIEW_PROXY = "did:web:api.bsky.app#bsky_appview";
+// Posts revealed per "show more" click: a page-length product decision, not a
+// data cap — every click reveals the next-newest posts until sources run dry.
+const BATCH = 30;
+// Parallel requests at once, to stay polite to the AppView with a long block list.
+const CONCURRENCY = 6;
+
+let session = null;
+let accounts = new Map(); // did -> { did, handle, name, avatar, blocked, muted }
+let words = []; // [{ value, targets }]
+let sources = []; // [{ id, kind, label, posts:[], pos, cursor, done, ... }]
+let reasons = new Map(); // post uri -> Set of reason strings
+let shownUris = new Set();
+let filter = "all";
+let busy = false;
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  authBar: $("authBar"),
+  authMsg: $("authMsg"),
+  zone: $("zone"),
+  summary: $("summary"),
+  filters: $("filters"),
+  feed: $("feed"),
+  feedMsg: $("feedMsg"),
+  moreBtn: $("moreBtn"),
+  shareBar: $("shareBar"),
+  shareLink: $("shareLink"),
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function escRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Run fn over items with at most CONCURRENCY in flight.
+async function pool(items, fn) {
+  let i = 0;
+  const worker = async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      await fn(item).catch(() => {});
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
+}
+
+const base = (sess) => sess.pdsUrl.replace(/\/$/, "");
+
+function deadIfAuth(res, what) {
+  if (res.status === 401 || res.status === 400) {
+    const err = new Error(`${what} rejected (${res.status})`);
+    err.sessionDead = true;
+    return err;
+  }
+  return new Error(`${what} failed (${res.status})`);
+}
+
+// --- loading the lists ---------------------------------------------------
+
+async function fetchMutedWords(sess) {
+  const res = await dpopFetch(sess, `${base(sess)}/xrpc/app.bsky.actor.getPreferences`, { headers: { accept: "application/json" } });
+  if (!res.ok) throw deadIfAuth(res, "getPreferences");
+  const data = await res.json();
+  const now = Date.now();
+  const out = [];
+  for (const pref of data.preferences || []) {
+    if (pref.$type !== "app.bsky.actor.defs#mutedWordsPref") continue;
+    for (const item of pref.items || []) {
+      if (!item.value) continue;
+      if (item.expiresAt && Date.parse(item.expiresAt) < now) continue; // expired, no longer live
+      out.push({ value: item.value, targets: item.targets && item.targets.length ? item.targets : ["content"] });
+    }
+  }
+  return out;
+}
+
+async function fetchMutes(sess) {
+  const out = [];
+  let cursor;
+  do {
+    const url = new URL(`${base(sess)}/xrpc/app.bsky.graph.getMutes`);
+    url.searchParams.set("limit", "100");
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const res = await dpopFetch(sess, url.toString(), { headers: { accept: "application/json", "atproto-proxy": APPVIEW_PROXY } });
+    if (!res.ok) throw deadIfAuth(res, "getMutes");
+    const data = await res.json();
+    const page = data.mutes || [];
+    out.push(...page);
+    cursor = page.length ? data.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+// Blocks are public repo records, so no auth: page the collection until the cursor runs out.
+async function fetchBlockDids(sess) {
+  const out = [];
+  let cursor;
+  do {
+    const url = new URL(`${base(sess)}/xrpc/com.atproto.repo.listRecords`);
+    url.searchParams.set("repo", sess.did);
+    url.searchParams.set("collection", "app.bsky.graph.block");
+    url.searchParams.set("limit", "100");
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`couldn't list your blocks (${res.status})`);
+    const data = await res.json();
+    const page = data.records || [];
+    for (const r of page) if (r.value?.subject) out.push(r.value.subject);
+    cursor = page.length ? data.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+// Fill in handles/avatars for DIDs we only know by id (25 per getProfiles call).
+async function hydrate(dids) {
+  const chunks = [];
+  for (let i = 0; i < dids.length; i += 25) chunks.push(dids.slice(i, i + 25));
+  await pool(chunks, async (chunk) => {
+    const url = new URL(`${PUBLIC_API}/xrpc/app.bsky.actor.getProfiles`);
+    for (const d of chunk) url.searchParams.append("actors", d);
+    const res = await fetch(url);
+    if (!res.ok) return;
+    for (const p of (await res.json()).profiles || []) {
+      const a = accounts.get(p.did);
+      if (a) Object.assign(a, { handle: p.handle, name: p.displayName || "", avatar: p.avatar || "" });
+    }
+  });
+}
+
+async function loadZone() {
+  setAuthMsg("opening the Phantom Zone…");
+  try {
+    const [w, mutes, blockDids] = await Promise.all([fetchMutedWords(session), fetchMutes(session), fetchBlockDids(session)]);
+    words = w;
+    accounts = new Map();
+    const get = (did) => {
+      if (!accounts.has(did)) accounts.set(did, { did, handle: did, name: "", avatar: "", blocked: false, muted: false });
+      return accounts.get(did);
+    };
+    for (const m of mutes) {
+      const a = get(m.did);
+      a.muted = true;
+      Object.assign(a, { handle: m.handle || a.handle, name: m.displayName || "", avatar: m.avatar || "" });
+    }
+    for (const did of blockDids) get(did).blocked = true;
+    await hydrate([...accounts.values()].filter((a) => a.handle === a.did).map((a) => a.did));
+    setAuthMsg("");
+    buildSources();
+    renderSummary();
+    els.zone.hidden = false;
+    await showMore(true);
+  } catch (e) {
+    if (e.sessionDead) {
+      await clearSession();
+      session = null;
+      renderAuthBar();
+      setAuthMsg("your session expired — please sign in again", true);
+      return;
+    }
+    setAuthMsg("couldn't open the zone: " + (e.message || e), true);
+  }
+}
+
+// --- sources -------------------------------------------------------------
+
+function buildSources() {
+  sources = [];
+  reasons = new Map();
+  shownUris = new Set();
+  for (const a of accounts.values()) {
+    sources.push({ id: "a:" + a.did, kind: a.blocked ? "blocked" : "muted", account: a, posts: [], pos: 0, cursor: undefined, started: false, done: false });
+  }
+  for (const w of words) {
+    sources.push({ id: "w:" + w.value, kind: "words", word: w, posts: [], pos: 0, cursor: undefined, started: false, done: false });
+  }
+}
+
+function addReason(uri, reason) {
+  if (!reasons.has(uri)) reasons.set(uri, new Set());
+  reasons.get(uri).add(reason);
+}
+
+// Case-insensitive; word-boundary matched when the muted phrase starts/ends
+// with a word character (so "ai" doesn't fire on "said"), plain substring
+// otherwise. Approximates Bluesky's own matching, not a byte-exact copy.
+function findMatch(haystack, needle) {
+  if (!haystack) return false;
+  const pattern = escRegExp(needle);
+  const b = `${/^\w/.test(needle) ? "\\b" : ""}${pattern}${/\w$/.test(needle) ? "\\b" : ""}`;
+  try {
+    return new RegExp(b, "iu").test(haystack);
+  } catch {
+    return haystack.toLowerCase().includes(needle.toLowerCase());
+  }
+}
+
+function postTags(post) {
+  const tags = new Set(post.record?.tags || []);
+  for (const f of post.record?.facets || []) for (const ft of f.features || []) if (ft.$type === "app.bsky.richtext.facet#tag" && ft.tag) tags.add(ft.tag);
+  return [...tags];
+}
+
+function postAlts(post) {
+  const embed = post.embed;
+  const imgs = embed?.images || embed?.media?.images || [];
+  return imgs.map((i) => i.alt).filter(Boolean);
+}
+
+function wordHits(post, w) {
+  const text = post.record?.text || "";
+  const content = w.targets.includes("content");
+  const tag = w.targets.includes("tag");
+  return (content && (findMatch(text, w.value) || postAlts(post).some((a) => findMatch(a, w.value)))) || (tag && postTags(post).some((t) => findMatch(t, w.value.replace(/^#/, ""))));
+}
+
+// Fetch the next page for one source into its posts list.
+async function fetchPage(src) {
+  src.started = true;
+  if (src.kind === "words") {
+    const w = src.word;
+    const tagOnly = !w.targets.includes("content");
+    const url = new URL(`${base(session)}/xrpc/app.bsky.feed.searchPosts`);
+    if (tagOnly) url.searchParams.set("q", "#" + w.value.replace(/^#/, ""));
+    else url.searchParams.set("q", w.value);
+    if (tagOnly) url.searchParams.append("tag", w.value.replace(/^#/, ""));
+    url.searchParams.set("sort", "latest");
+    url.searchParams.set("limit", "100");
+    if (src.cursor) url.searchParams.set("cursor", src.cursor);
+    const res = await dpopFetch(session, url.toString(), { headers: { accept: "application/json", "atproto-proxy": APPVIEW_PROXY } });
+    if (!res.ok) {
+      src.done = true;
+      return;
+    }
+    const data = await res.json();
+    const page = data.posts || [];
+    // Search is fuzzy; keep only posts that really trip the muted word.
+    for (const p of page) {
+      if (!wordHits(p, w)) continue;
+      src.posts.push(p);
+      addReason(p.uri, "word: " + w.value);
+    }
+    src.cursor = page.length ? data.cursor : undefined;
+    if (!src.cursor) src.done = true;
+    return;
+  }
+  const url = new URL(`${PUBLIC_API}/xrpc/app.bsky.feed.getAuthorFeed`);
+  url.searchParams.set("actor", src.account.did);
+  url.searchParams.set("filter", "posts_with_replies");
+  url.searchParams.set("limit", "50");
+  if (src.cursor) url.searchParams.set("cursor", src.cursor);
+  const res = await fetch(url, { headers: { accept: "application/json" } });
+  if (!res.ok) {
+    // deactivated, taken down, or blocking the public view: nothing to show from them
+    src.done = true;
+    return;
+  }
+  const data = await res.json();
+  const page = data.feed || [];
+  for (const item of page) {
+    if (item.reason) continue; // a repost, not their own post
+    src.posts.push(item.post);
+    addReason(item.post.uri, src.account.blocked ? "blocked" : "muted");
+  }
+  src.cursor = page.length ? data.cursor : undefined;
+  if (!src.cursor) src.done = true;
+}
+
+const active = () => sources.filter((s) => filter === "all" || s.kind === filter);
+const queued = (s) => s.posts.length - s.pos;
+
+// Make sure every active source that has run dry has fetched more, if it can.
+async function refill() {
+  for (;;) {
+    const dry = active().filter((s) => !s.done && queued(s) === 0);
+    if (!dry.length) return;
+    await pool(dry, async (s) => {
+      try {
+        await fetchPage(s);
+      } catch {
+        s.done = true;
+      }
+    });
+  }
+}
+
+// Newest head among active sources, skipping posts already shown (the same
+// post can arrive from an account source and a word source).
+function takeNext() {
+  let best = null;
+  for (const s of active()) {
+    while (queued(s) > 0 && shownUris.has(s.posts[s.pos].uri)) s.pos++;
+    if (queued(s) === 0) continue;
+    const t = Date.parse(s.posts[s.pos].record?.createdAt || s.posts[s.pos].indexedAt) || 0;
+    if (!best || t > best.t) best = { s, t };
+  }
+  if (!best) return null;
+  return best.s.posts[best.s.pos++];
+}
+
+async function showMore(reset) {
+  if (busy) return;
+  busy = true;
+  els.moreBtn.disabled = true;
+  setFeedMsg("pulling posts out of the zone…");
+  try {
+    if (reset) {
+      els.feed.innerHTML = "";
+      shownUris = new Set();
+      for (const s of sources) s.pos = 0;
+    }
+    let n = 0;
+    while (n < BATCH) {
+      await refill();
+      const post = takeNext();
+      if (!post) break;
+      shownUris.add(post.uri);
+      els.feed.insertAdjacentHTML("beforeend", renderPost(post));
+      n++;
+    }
+    const more = active().some((s) => !s.done || queued(s) > 0);
+    els.moreBtn.hidden = !more;
+    setFeedMsg(!els.feed.children.length ? emptyMessage() : more ? "" : "that's everything in the zone.");
+  } catch (e) {
+    setFeedMsg(e.message || String(e), true);
+  } finally {
+    busy = false;
+    els.moreBtn.disabled = false;
+  }
+}
+
+function emptyMessage() {
+  if (!sources.length) return "nothing is blocked or muted on this account. the zone is empty.";
+  return "nothing to show for this filter.";
+}
+
+// --- rendering -----------------------------------------------------------
+
+function ago(iso) {
+  const t = Date.parse(iso);
+  if (!t) return "";
+  const s = Math.max(1, Math.round((Date.now() - t) / 1000));
+  if (s < 3600) return Math.round(s / 60) + "m";
+  if (s < 86400) return Math.round(s / 3600) + "h";
+  if (s < 86400 * 365) return Math.round(s / 86400) + "d";
+  return (s / 86400 / 365).toFixed(1) + "y";
+}
+
+function renderPost(post) {
+  const a = post.author || {};
+  const rkey = post.uri.split("/").pop();
+  const href = `https://bsky.app/profile/${encodeURIComponent(a.handle || a.did)}/post/${rkey}`;
+  const text = esc(post.record?.text || "").replace(/\n/g, "<br>");
+  const imgs = (post.embed?.images || post.embed?.media?.images || [])
+    .slice(0, 4)
+    .map((i) => `<img src="${esc(i.thumb)}" alt="${esc(i.alt || "")}" loading="lazy" />`)
+    .join("");
+  const badges = [...(reasons.get(post.uri) || [])]
+    .map((r) => `<span class="badge ${r.startsWith("word") ? "word" : r}">${esc(r)}</span>`)
+    .join("");
+  return `<article class="post">
+    <div class="post-head">
+      ${a.avatar ? `<img class="av" src="${esc(a.avatar)}" alt="" loading="lazy" />` : `<span class="av"></span>`}
+      <span class="who"><b>${esc(a.displayName || a.handle)}</b> <span class="dim">@${esc(a.handle)}</span></span>
+      <a class="when" href="${esc(href)}" target="_blank" rel="noopener">${esc(ago(post.record?.createdAt || post.indexedAt))}</a>
+    </div>
+    <div class="post-text">${text}</div>
+    ${imgs ? `<div class="imgs">${imgs}</div>` : ""}
+    <div class="badges">${badges}</div>
+  </article>`;
+}
+
+function renderSummary() {
+  const blocked = [...accounts.values()].filter((a) => a.blocked).length;
+  const muted = [...accounts.values()].filter((a) => a.muted && !a.blocked).length;
+  const plural = (n, s) => `${n} ${s}${n === 1 ? "" : "s"}`;
+  els.summary.textContent = `${plural(blocked, "blocked account")} · ${plural(muted, "muted account")} · ${plural(words.length, "muted word")}`;
+  els.shareLink.href = `https://bsky.app/intent/compose?text=${encodeURIComponent(`my Phantom Zone: ${plural(blocked, "blocked account")}, ${plural(muted, "muted account")} and ${plural(words.length, "muted word")}, all in one feed 👻\n\nphantomzone.bisks.net`)}`;
+  els.shareBar.hidden = false;
+  for (const b of els.filters.querySelectorAll("button")) b.classList.toggle("on", b.dataset.f === filter);
+}
+
+// --- auth bar --------------------------------------------------------------
+
+function renderAuthBar() {
+  if (session) {
+    els.authBar.innerHTML = `signed in as <b>@${esc(session.handle)}</b> · <a id="signOutLink">sign out</a>`;
+    $("signOutLink").onclick = async () => {
+      await clearSession();
+      session = null;
+      sources = [];
+      els.feed.innerHTML = "";
+      els.zone.hidden = true;
+      els.shareBar.hidden = true;
+      renderAuthBar();
+    };
+  } else {
+    els.authBar.innerHTML = `
+      <input id="signinHandle" placeholder="you.bsky.social" autocomplete="username" />
+      <button id="signInBtn" class="btn primary">sign in to enter the zone</button>
+    `;
+    const handleInput = $("signinHandle");
+    const go = async () => {
+      const h = handleInput.value.trim().replace(/^@+/, "");
+      if (!h) return;
+      setAuthMsg("redirecting to your PDS…");
+      try {
+        await login(h);
+      } catch (e) {
+        setAuthMsg(e.message || String(e), true);
+      }
+    };
+    $("signInBtn").onclick = go;
+    handleInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") go();
+    });
+    if (window.attachHandleTypeahead) window.attachHandleTypeahead(handleInput);
+  }
+}
+
+function setAuthMsg(text, isErr) {
+  els.authMsg.textContent = text || "";
+  els.authMsg.style.color = isErr ? "var(--bad)" : "var(--dim)";
+}
+function setFeedMsg(text, isErr) {
+  els.feedMsg.textContent = text || "";
+  els.feedMsg.style.color = isErr ? "var(--bad)" : "var(--dim)";
+}
+
+// --- boot --------------------------------------------------------------
+
+async function boot() {
+  $("ceeHook")?.addEventListener("click", () => {
+    const input = $("signinHandle");
+    if (!input) return;
+    input.value = "@cee.wtf";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.focus();
+  });
+
+  els.moreBtn.addEventListener("click", () => showMore(false));
+  els.filters.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-f]");
+    if (!b || !sources.length) return;
+    filter = b.dataset.f;
+    for (const x of els.filters.querySelectorAll("button")) x.classList.toggle("on", x === b);
+    showMore(true);
+  });
+
+  try {
+    session = (await completeLoginIfCallback()) || (await getSession());
+  } catch (e) {
+    setAuthMsg(e.message || String(e), true);
+    session = await getSession();
+  }
+
+  renderAuthBar();
+  if (session) await loadZone();
+}
+
+boot();
