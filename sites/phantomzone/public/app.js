@@ -31,9 +31,7 @@ let accounts = new Map(); // did -> { did, handle, name, avatar, blocked, muted,
 let words = []; // [{ value, targets }]
 let sources = []; // [{ id, kind, label, posts:[], pos, cursor, done, ... }]
 let reasons = new Map(); // post uri -> Set of reason strings
-let shownUris = new Set();
 let filter = "all";
-let busy = false;
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -178,25 +176,8 @@ async function fetchListMembers(list) {
   return out;
 }
 
-// Fill in handles/avatars for DIDs we only know by id (25 per getProfiles call).
-async function hydrate(dids) {
-  const chunks = [];
-  for (let i = 0; i < dids.length; i += 25) chunks.push(dids.slice(i, i + 25));
-  await pool(chunks, async (chunk) => {
-    const url = new URL(`${PUBLIC_API}/xrpc/app.bsky.actor.getProfiles`);
-    for (const d of chunk) url.searchParams.append("actors", d);
-    const res = await fetch(url);
-    if (!res.ok) return;
-    for (const p of (await res.json()).profiles || []) {
-      const a = accounts.get(p.did);
-      if (a) Object.assign(a, { handle: p.handle, name: p.displayName || "", avatar: p.avatar || "" });
-    }
-  });
-}
-
 async function loadZone() {
   let mutesError = "";
-  let listsError = "";
   setAuthMsg("opening the Phantom Zone…");
   try {
     const [w, mutes, blockDids] = await Promise.all([fetchMutedWords(session), fetchMutes(session).catch((e) => {
@@ -204,47 +185,21 @@ async function loadZone() {
       mutesError = e.message;
       return [];
     }), fetchBlockDids(session)]);
-    // Lists degrade like mutes: a refused scope (e.g. a session from before the
-    // list scopes were added) leaves the other tabs working.
-    let lists = [];
-    try {
-      const [lm, lb] = await Promise.all([fetchSubscribedLists(session, "getListMutes"), fetchSubscribedLists(session, "getListBlocks")]);
-      const seen = new Set();
-      lists = [...lm, ...lb].filter((l) => !seen.has(l.uri) && seen.add(l.uri));
-    } catch (e) {
-      if (e.sessionDead) throw e;
-      listsError = e.message;
-    }
-    const members = [];
-    await pool(lists, async (l) => {
-      for (const m of await fetchListMembers(l)) members.push({ m, name: l.name });
-    });
     words = w;
     accounts = new Map();
-    const get = (did) => {
-      if (!accounts.has(did)) accounts.set(did, { did, handle: did, name: "", avatar: "", blocked: false, muted: false, lists: new Set() });
-      return accounts.get(did);
-    };
     for (const m of mutes) {
-      const a = get(m.did);
+      const a = getAccount(m.did);
       a.muted = true;
-      Object.assign(a, { handle: m.handle || a.handle, name: m.displayName || "", avatar: m.avatar || "" });
     }
-    for (const did of blockDids) get(did).blocked = true;
-    for (const { m, name } of members) {
-      const a = get(m.did);
-      a.lists.add(name);
-      if (a.handle === a.did && m.handle) Object.assign(a, { handle: m.handle, name: m.displayName || "", avatar: m.avatar || "" });
-    }
-    await hydrate([...accounts.values()].filter((a) => a.handle === a.did).map((a) => a.did));
-    const problems = [];
-    if (mutesError) problems.push("couldn't read your muted accounts (" + mutesError + ")");
-    if (listsError) problems.push("couldn't read your moderation lists (" + listsError + ") — sign out and in again to grant list access");
-    setAuthMsg(problems.join("; "), problems.length > 0);
+    for (const did of blockDids) getAccount(did).blocked = true;
+    setAuthMsg(mutesError ? "couldn't read your muted accounts (" + mutesError + ")" : "", !!mutesError);
     buildSources();
     renderSummary();
     els.zone.hidden = false;
-    await showMore(true);
+    // Posts stream in while the sources are still being scanned; the moderation
+    // lists load in the background and add their members as they arrive.
+    showMore(true);
+    loadLists();
   } catch (e) {
     if (e.sessionDead) {
       await clearSession();
@@ -257,12 +212,54 @@ async function loadZone() {
   }
 }
 
+function getAccount(did) {
+  if (!accounts.has(did)) accounts.set(did, { did, blocked: false, muted: false, lists: new Set() });
+  return accounts.get(did);
+}
+
+// Lists degrade on their own: a refused scope (e.g. a session from before the
+// list scopes were added) leaves the other tabs working.
+async function loadLists() {
+  const mine = session;
+  let lists = [];
+  try {
+    const [lm, lb] = await Promise.all([fetchSubscribedLists(mine, "getListMutes"), fetchSubscribedLists(mine, "getListBlocks")]);
+    const seen = new Set();
+    lists = [...lm, ...lb].filter((l) => !seen.has(l.uri) && seen.add(l.uri));
+  } catch (e) {
+    if (e.sessionDead) {
+      await clearSession();
+      session = null;
+      renderAuthBar();
+      setAuthMsg("your session expired — please sign in again", true);
+      return;
+    }
+    setAuthMsg("couldn't read your moderation lists (" + e.message + ") — sign out and in again to grant list access", true);
+    return;
+  }
+  await pool(lists, async (l) => {
+    const members = await fetchListMembers(l);
+    if (session !== mine) return;
+    for (const m of members) {
+      const a = getAccount(m.did);
+      a.lists.add(l.name);
+      const src = sources.find((s) => s.id === "a:" + a.did);
+      if (!src) {
+        sources.push({ id: "a:" + a.did, kind: "lists", account: a, posts: [], pos: 0, cursor: undefined, started: false, done: false });
+      } else {
+        for (const p of src.posts) addReason(p.uri, "list: " + l.name);
+      }
+    }
+    renderSummary();
+    pump();
+  });
+}
+
 // --- sources -------------------------------------------------------------
 
 function buildSources() {
   sources = [];
   reasons = new Map();
-  shownUris = new Set();
   for (const a of accounts.values()) {
     sources.push({ id: "a:" + a.did, kind: a.blocked ? "blocked" : a.muted ? "muted" : "lists", account: a, posts: [], pos: 0, cursor: undefined, started: false, done: false });
   }
@@ -366,66 +363,92 @@ async function fetchPage(src) {
 // The lists tab takes every account on a subscribed list, even one that is also blocked or muted.
 const inFilter = (s) => filter === "all" || (filter === "lists" ? s.account?.lists.size > 0 : s.kind === filter);
 const active = () => sources.filter(inFilter);
-const queued = (s) => s.posts.length - s.pos;
+const postTime = (p) => Date.parse(p.record?.createdAt || p.indexedAt) || 0;
 
-// Make sure every active source that has run dry has fetched more, if it can.
-async function refill() {
-  for (;;) {
-    const dry = active().filter((s) => !s.done && queued(s) === 0);
-    if (!dry.length) return;
-    await pool(dry, async (s) => {
-      try {
-        await fetchPage(s);
-      } catch {
-        s.done = true;
-      }
-    });
-  }
-}
-
-// Newest head among active sources, skipping posts already shown (the same
-// post can arrive from an account source and a word source).
-function takeNext() {
-  let best = null;
+// The feed is every fetched post of the active sources, newest first, cut at
+// `limit`. Sources keep fetching in the background (pump) and the feed is
+// redrawn as pages land, so posts show up progressively instead of after the
+// whole moderation list has been scanned.
+function collect() {
+  const seen = new Set();
+  const all = [];
   for (const s of active()) {
-    while (queued(s) > 0 && shownUris.has(s.posts[s.pos].uri)) s.pos++;
-    if (queued(s) === 0) continue;
-    const t = Date.parse(s.posts[s.pos].record?.createdAt || s.posts[s.pos].indexedAt) || 0;
-    if (!best || t > best.t) best = { s, t };
+    for (const p of s.posts) {
+      if (seen.has(p.uri)) continue; // same post from an account source and a word source
+      seen.add(p.uri);
+      all.push(p);
+    }
   }
-  if (!best) return null;
-  return best.s.posts[best.s.pos++];
+  all.sort((x, y) => postTime(y) - postTime(x));
+  return all;
 }
 
-async function showMore(reset) {
-  if (busy) return;
-  busy = true;
-  els.moreBtn.disabled = true;
-  setFeedMsg("pulling posts out of the zone…");
+// A source needs another page while it could still hold a post that belongs
+// in the visible window (its oldest fetched post is no older than the cutoff).
+function needy(cutoff) {
+  return active().filter((s) => !s.done && (!s.started || !s.posts.length || postTime(s.posts[s.posts.length - 1]) >= cutoff));
+}
+
+let pumping = false;
+let gen = 0;
+let renderTimer = 0;
+
+function scheduleRender() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(() => {
+    renderTimer = 0;
+    renderFeed();
+  }, 350);
+}
+
+async function pump() {
+  if (pumping) return;
+  pumping = true;
   try {
-    if (reset) {
-      els.feed.innerHTML = "";
-      shownUris = new Set();
-      for (const s of sources) s.pos = 0;
+    for (;;) {
+      const all = collect();
+      const cutoff = all.length >= limit ? postTime(all[limit - 1]) : -Infinity;
+      const todo = needy(cutoff);
+      if (!todo.length) break;
+      const g = gen;
+      await pool(todo, async (s) => {
+        if (g !== gen || s.done) return;
+        try {
+          await fetchPage(s);
+        } catch {
+          s.done = true;
+        }
+        scheduleRender();
+      });
     }
-    let n = 0;
-    while (n < BATCH) {
-      await refill();
-      const post = takeNext();
-      if (!post) break;
-      shownUris.add(post.uri);
-      els.feed.insertAdjacentHTML("beforeend", renderPost(post));
-      n++;
-    }
-    const more = active().some((s) => !s.done || queued(s) > 0);
-    els.moreBtn.hidden = !more;
-    setFeedMsg(!els.feed.children.length ? emptyMessage() : more ? "" : "that's everything in the zone.");
-  } catch (e) {
-    setFeedMsg(e.message || String(e), true);
   } finally {
-    busy = false;
-    els.moreBtn.disabled = false;
+    pumping = false;
+    renderFeed();
   }
+}
+
+function renderFeed() {
+  const all = collect().slice(0, limit);
+  els.feed.innerHTML = all.map(renderPost).join("");
+  const src = active();
+  const pending = src.filter((s) => !s.done).length;
+  const more = collect().length > limit || (!pumping && pending > 0);
+  els.moreBtn.hidden = !(collect().length > limit);
+  if (pumping) setFeedMsg(`scanning ${src.length - pending} of ${src.length} sources…`);
+  else setFeedMsg(!all.length ? emptyMessage() : more ? "" : "that's everything in the zone.");
+}
+
+let limit = BATCH;
+function showMore(reset) {
+  if (reset) {
+    limit = BATCH;
+    gen++;
+    els.feed.innerHTML = "";
+  } else {
+    limit += BATCH;
+  }
+  renderFeed();
+  pump();
 }
 
 function emptyMessage() {
