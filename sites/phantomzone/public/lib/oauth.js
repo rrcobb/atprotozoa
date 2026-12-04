@@ -434,10 +434,21 @@ export async function dpopFetch(session, url, options = {}) {
       } catch {
         return res; // refresh failed; let caller surface the 401
       }
-    } else if (nonce && nonce !== session.dpopNonce) {
+    } else if (nonce) {
+      // Retry even when the challenge's nonce equals session.dpopNonce: parallel
+      // requests (getPreferences + getMutes) share the session, so a sibling
+      // may already have stored the fresh nonce while this request's proof was
+      // signed with the stale one.
       session.dpopNonce = nonce;
       await idbSet("current", session);
       res = await doFetch(nonce);
+      // The server can rotate again between attempts; one more try with its latest.
+      const again = res.status === 401 ? res.headers.get("DPoP-Nonce") : null;
+      if (again) {
+        session.dpopNonce = again;
+        await idbSet("current", session);
+        res = await doFetch(again);
+      }
     }
   }
 
