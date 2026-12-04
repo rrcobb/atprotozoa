@@ -42,7 +42,7 @@ const MOUNT = ""; // canonical host is phantomzone.bisks.net, served at the root
 export const CLIENT_ID = `${ORIGIN}${MOUNT}/oauth-client-metadata.json`;
 export const REDIRECT_URI = `${ORIGIN}${MOUNT}/`; // must be listed in oauth-client-metadata.json
 const SCOPE =
-  "atproto rpc:app.bsky.actor.getPreferences?aud=* rpc:app.bsky.graph.getMutes?aud=did:web:api.bsky.app%23bsky_appview rpc:app.bsky.feed.searchPosts?aud=did:web:api.bsky.app%23bsky_appview";
+  "atproto rpc:app.bsky.actor.getPreferences?aud=* rpc:app.bsky.graph.getMutes?aud=did:web:api.bsky.app%23bsky_appview rpc:app.bsky.feed.searchPosts?aud=did:web:api.bsky.app%23bsky_appview rpc:app.bsky.graph.getListMutes?aud=did:web:api.bsky.app%23bsky_appview rpc:app.bsky.graph.getListBlocks?aud=did:web:api.bsky.app%23bsky_appview";
 
 const BSKY_PUBLIC_API = "https://api.bsky.app";
 const PLC_DIR = "https://plc.directory";

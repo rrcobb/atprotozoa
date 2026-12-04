@@ -6,6 +6,9 @@
 //   - muted accounts: app.bsky.graph.getMutes (DPoP, proxied to the AppView).
 //   - muted words: app.bsky.actor.getPreferences (DPoP, straight to the PDS).
 //     Each word becomes an app.bsky.feed.searchPosts query (DPoP, proxied).
+// - moderation lists: app.bsky.graph.getListMutes / getListBlocks (DPoP, proxied)
+//   give the lists the user subscribes to; app.bsky.graph.getList (public)
+//   gives each list's members, who join the feed as account sources.
 // Posts by blocked/muted accounts come from the public AppView's
 // getAuthorFeed (a post's text is public, no session needed).
 //
@@ -24,7 +27,7 @@ const BATCH = 30;
 const CONCURRENCY = 6;
 
 let session = null;
-let accounts = new Map(); // did -> { did, handle, name, avatar, blocked, muted }
+let accounts = new Map(); // did -> { did, handle, name, avatar, blocked, muted, lists:Set<name> }
 let words = []; // [{ value, targets }]
 let sources = []; // [{ id, kind, label, posts:[], pos, cursor, done, ... }]
 let reasons = new Map(); // post uri -> Set of reason strings
@@ -137,6 +140,44 @@ async function fetchBlockDids(sess) {
   return out;
 }
 
+// Moderation lists the user subscribes to (mute lists and block lists), each
+// { uri, name }. Paged until the cursor runs out.
+async function fetchSubscribedLists(sess, method) {
+  const out = [];
+  let cursor;
+  do {
+    const url = new URL(`${base(sess)}/xrpc/app.bsky.graph.${method}`);
+    url.searchParams.set("limit", "100");
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const res = await dpopFetch(sess, url.toString(), { headers: { accept: "application/json", "atproto-proxy": APPVIEW_PROXY } });
+    if (!res.ok) throw await deadIfAuth(res, method);
+    const data = await res.json();
+    const page = data.lists || [];
+    for (const l of page) out.push({ uri: l.uri, name: l.name || l.uri.split("/").pop() });
+    cursor = page.length ? data.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
+// Every member of one list, via the public AppView, paged to exhaustion.
+async function fetchListMembers(list) {
+  const out = [];
+  let cursor;
+  do {
+    const url = new URL(`${PUBLIC_API}/xrpc/app.bsky.graph.getList`);
+    url.searchParams.set("list", list.uri);
+    url.searchParams.set("limit", "100");
+    if (cursor) url.searchParams.set("cursor", cursor);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`getList failed (${res.status})`);
+    const data = await res.json();
+    const page = data.items || [];
+    for (const i of page) if (i.subject?.did) out.push(i.subject);
+    cursor = page.length ? data.cursor : undefined;
+  } while (cursor);
+  return out;
+}
+
 // Fill in handles/avatars for DIDs we only know by id (25 per getProfiles call).
 async function hydrate(dids) {
   const chunks = [];
@@ -155,6 +196,7 @@ async function hydrate(dids) {
 
 async function loadZone() {
   let mutesError = "";
+  let listsError = "";
   setAuthMsg("opening the Phantom Zone…");
   try {
     const [w, mutes, blockDids] = await Promise.all([fetchMutedWords(session), fetchMutes(session).catch((e) => {
@@ -162,10 +204,25 @@ async function loadZone() {
       mutesError = e.message;
       return [];
     }), fetchBlockDids(session)]);
+    // Lists degrade like mutes: a refused scope (e.g. a session from before the
+    // list scopes were added) leaves the other tabs working.
+    let lists = [];
+    try {
+      const [lm, lb] = await Promise.all([fetchSubscribedLists(session, "getListMutes"), fetchSubscribedLists(session, "getListBlocks")]);
+      const seen = new Set();
+      lists = [...lm, ...lb].filter((l) => !seen.has(l.uri) && seen.add(l.uri));
+    } catch (e) {
+      if (e.sessionDead) throw e;
+      listsError = e.message;
+    }
+    const members = [];
+    await pool(lists, async (l) => {
+      for (const m of await fetchListMembers(l)) members.push({ m, name: l.name });
+    });
     words = w;
     accounts = new Map();
     const get = (did) => {
-      if (!accounts.has(did)) accounts.set(did, { did, handle: did, name: "", avatar: "", blocked: false, muted: false });
+      if (!accounts.has(did)) accounts.set(did, { did, handle: did, name: "", avatar: "", blocked: false, muted: false, lists: new Set() });
       return accounts.get(did);
     };
     for (const m of mutes) {
@@ -174,8 +231,16 @@ async function loadZone() {
       Object.assign(a, { handle: m.handle || a.handle, name: m.displayName || "", avatar: m.avatar || "" });
     }
     for (const did of blockDids) get(did).blocked = true;
+    for (const { m, name } of members) {
+      const a = get(m.did);
+      a.lists.add(name);
+      if (a.handle === a.did && m.handle) Object.assign(a, { handle: m.handle, name: m.displayName || "", avatar: m.avatar || "" });
+    }
     await hydrate([...accounts.values()].filter((a) => a.handle === a.did).map((a) => a.did));
-    setAuthMsg(mutesError ? "couldn't read your muted accounts (" + mutesError + ") — showing blocks and muted words only" : "", !!mutesError);
+    const problems = [];
+    if (mutesError) problems.push("couldn't read your muted accounts (" + mutesError + ")");
+    if (listsError) problems.push("couldn't read your moderation lists (" + listsError + ") — sign out and in again to grant list access");
+    setAuthMsg(problems.join("; "), problems.length > 0);
     buildSources();
     renderSummary();
     els.zone.hidden = false;
@@ -199,7 +264,7 @@ function buildSources() {
   reasons = new Map();
   shownUris = new Set();
   for (const a of accounts.values()) {
-    sources.push({ id: "a:" + a.did, kind: a.blocked ? "blocked" : "muted", account: a, posts: [], pos: 0, cursor: undefined, started: false, done: false });
+    sources.push({ id: "a:" + a.did, kind: a.blocked ? "blocked" : a.muted ? "muted" : "lists", account: a, posts: [], pos: 0, cursor: undefined, started: false, done: false });
   }
   for (const w of words) {
     sources.push({ id: "w:" + w.value, kind: "words", word: w, posts: [], pos: 0, cursor: undefined, started: false, done: false });
@@ -290,13 +355,17 @@ async function fetchPage(src) {
   for (const item of page) {
     if (item.reason) continue; // a repost, not their own post
     src.posts.push(item.post);
-    addReason(item.post.uri, src.account.blocked ? "blocked" : "muted");
+    if (src.account.blocked) addReason(item.post.uri, "blocked");
+    if (src.account.muted) addReason(item.post.uri, "muted");
+    for (const n of src.account.lists) addReason(item.post.uri, "list: " + n);
   }
   src.cursor = page.length ? data.cursor : undefined;
   if (!src.cursor) src.done = true;
 }
 
-const active = () => sources.filter((s) => filter === "all" || s.kind === filter);
+// The lists tab takes every account on a subscribed list, even one that is also blocked or muted.
+const inFilter = (s) => filter === "all" || (filter === "lists" ? s.account?.lists.size > 0 : s.kind === filter);
+const active = () => sources.filter(inFilter);
 const queued = (s) => s.posts.length - s.pos;
 
 // Make sure every active source that has run dry has fetched more, if it can.
@@ -386,7 +455,7 @@ function renderPost(post) {
     .map((i) => `<img src="${esc(i.thumb)}" alt="${esc(i.alt || "")}" loading="lazy" />`)
     .join("");
   const badges = [...(reasons.get(post.uri) || [])]
-    .map((r) => `<span class="badge ${r.startsWith("word") ? "word" : r}">${esc(r)}</span>`)
+    .map((r) => `<span class="badge ${r.startsWith("word") ? "word" : r.startsWith("list") ? "list" : r}">${esc(r)}</span>`)
     .join("");
   return `<article class="post">
     <div class="post-head">
@@ -403,8 +472,9 @@ function renderPost(post) {
 function renderSummary() {
   const blocked = [...accounts.values()].filter((a) => a.blocked).length;
   const muted = [...accounts.values()].filter((a) => a.muted && !a.blocked).length;
+  const listed = [...accounts.values()].filter((a) => a.lists.size).length;
   const plural = (n, s) => `${n} ${s}${n === 1 ? "" : "s"}`;
-  els.summary.textContent = `${plural(blocked, "blocked account")} · ${plural(muted, "muted account")} · ${plural(words.length, "muted word")}`;
+  els.summary.textContent = `${plural(blocked, "blocked account")} · ${plural(muted, "muted account")} · ${plural(words.length, "muted word")} · ${plural(listed, "account")} on your lists`;
   els.shareLink.href = `https://bsky.app/intent/compose?text=${encodeURIComponent(`my Phantom Zone: ${plural(blocked, "blocked account")}, ${plural(muted, "muted account")} and ${plural(words.length, "muted word")}, all in one feed 👻\n\nphantomzone.bisks.net`)}`;
   els.shareBar.hidden = false;
   for (const b of els.filters.querySelectorAll("button")) b.classList.toggle("on", b.dataset.f === filter);
