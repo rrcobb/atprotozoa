@@ -67,20 +67,25 @@ async function pool(items, fn) {
 
 const base = (sess) => sess.pdsUrl.replace(/\/$/, "");
 
-function deadIfAuth(res, what) {
-  if (res.status === 401 || res.status === 400) {
-    const err = new Error(`${what} rejected (${res.status})`);
-    err.sessionDead = true;
-    return err;
-  }
-  return new Error(`${what} failed (${res.status})`);
+// Only a token the server calls invalid/expired means "sign in again". Any
+// other 400/401/403 (e.g. a scope the PDS refuses for one method) is reported
+// with the server's own message so it isn't mislabelled as an expired session.
+async function deadIfAuth(res, what) {
+  let msg = "";
+  try {
+    const j = await res.clone().json();
+    msg = [j.error, j.message].filter(Boolean).join(": ");
+  } catch {}
+  const err = new Error(`${what} failed (${res.status}${msg ? " — " + msg : ""})`);
+  if (res.status === 401 && /invalid_?token|expired/i.test(msg)) err.sessionDead = true;
+  return err;
 }
 
 // --- loading the lists ---------------------------------------------------
 
 async function fetchMutedWords(sess) {
   const res = await dpopFetch(sess, `${base(sess)}/xrpc/app.bsky.actor.getPreferences`, { headers: { accept: "application/json" } });
-  if (!res.ok) throw deadIfAuth(res, "getPreferences");
+  if (!res.ok) throw await deadIfAuth(res, "getPreferences");
   const data = await res.json();
   const now = Date.now();
   const out = [];
@@ -103,7 +108,7 @@ async function fetchMutes(sess) {
     url.searchParams.set("limit", "100");
     if (cursor) url.searchParams.set("cursor", cursor);
     const res = await dpopFetch(sess, url.toString(), { headers: { accept: "application/json", "atproto-proxy": APPVIEW_PROXY } });
-    if (!res.ok) throw deadIfAuth(res, "getMutes");
+    if (!res.ok) throw await deadIfAuth(res, "getMutes");
     const data = await res.json();
     const page = data.mutes || [];
     out.push(...page);
@@ -149,9 +154,14 @@ async function hydrate(dids) {
 }
 
 async function loadZone() {
+  let mutesError = "";
   setAuthMsg("opening the Phantom Zone…");
   try {
-    const [w, mutes, blockDids] = await Promise.all([fetchMutedWords(session), fetchMutes(session), fetchBlockDids(session)]);
+    const [w, mutes, blockDids] = await Promise.all([fetchMutedWords(session), fetchMutes(session).catch((e) => {
+      if (e.sessionDead) throw e;
+      mutesError = e.message;
+      return [];
+    }), fetchBlockDids(session)]);
     words = w;
     accounts = new Map();
     const get = (did) => {
@@ -165,7 +175,7 @@ async function loadZone() {
     }
     for (const did of blockDids) get(did).blocked = true;
     await hydrate([...accounts.values()].filter((a) => a.handle === a.did).map((a) => a.did));
-    setAuthMsg("");
+    setAuthMsg(mutesError ? "couldn't read your muted accounts (" + mutesError + ") — showing blocks and muted words only" : "", !!mutesError);
     buildSources();
     renderSummary();
     els.zone.hidden = false;
