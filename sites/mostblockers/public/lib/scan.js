@@ -74,3 +74,16 @@ export function rank(rows) {
   out.sort((a, b) => b.n - a.n || b.total - a.total || (a.did < b.did ? -1 : 1));
   return out;
 }
+
+/** The reverse view: follows ranked by how many of the user's other follows block them (ties: DID). */
+export function rankBlocked(rows) {
+  const by = new Map();
+  for (const [did, r] of rows) for (const t of r.blocked) {
+    if (!by.has(t)) by.set(t, []);
+    by.get(t).push(did);
+  }
+  const out = [];
+  for (const [did, blockers] of by) out.push({ did, n: blockers.length, blockers });
+  out.sort((a, b) => b.n - a.n || (a.did < b.did ? -1 : 1));
+  return out;
+}

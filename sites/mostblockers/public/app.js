@@ -3,7 +3,7 @@
 // OTHER follows they have blocked. No sign-in: block records are public.
 
 import { resolveDid, getProfilesBatch } from "./lib/identity.js";
-import { fetchFollows, scanBlocks, rank } from "./lib/scan.js";
+import { fetchFollows, scanBlocks, rank, rankBlocked } from "./lib/scan.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -33,7 +33,7 @@ function personRow(did, right, extra) {
   return `<div class="person">${img}<span class="nm"><a href="https://bsky.app/profile/${esc(handle)}" target="_blank" rel="noopener">${esc(p && p.displayName ? p.displayName : handle)}</a> <small>@${esc(handle)}</small>${extra || ""}</span><span class="n">${right}</span></div>`;
 }
 
-function render(ranked, handle, followCount, failed) {
+function render(ranked, blockedRank, handle, followCount, failed) {
   const withBlocks = ranked.filter((r) => r.n > 0);
   $("summary").textContent = withBlocks.length
     ? `${withBlocks.length} of the ${followCount} accounts @${handle} follows have blocked at least one other account @${handle} follows.`
@@ -43,6 +43,15 @@ function render(ranked, handle, followCount, failed) {
     .map((r, i) => {
       const names = r.blocked.map(who).join(", ");
       return `<details class="entry"><summary>${personRow(r.did, `<b>${r.n}</b> blocked`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${esc(names)}</div></details>`;
+    })
+    .join("");
+  $("blockedSummary").textContent = blockedRank.length
+    ? `${blockedRank.length} of the ${followCount} accounts @${handle} follows are blocked by at least one other account @${handle} follows.`
+    : `none of the accounts @${handle} follows are blocked by another of their follows.`;
+  $("blockedBoard").innerHTML = blockedRank
+    .map((r, i) => {
+      const names = r.blockers.map(who).join(", ");
+      return `<details class="entry"><summary>${personRow(r.did, `blocked by <b>${r.n}</b>`, ` <small>· ${i + 1}</small>`)}</summary><div class="blocked">${esc(names)}</div></details>`;
     })
     .join("");
   $("results").classList.add("show");
@@ -70,9 +79,10 @@ async function run() {
     const { rows, failed } = await scanBlocks(follows, (d, t) => progress(d, t, `${d} / ${t} block lists read`));
     const ranked = rank(rows);
     setStatus("fetching profiles…");
-    const ids = ranked.filter((r) => r.n > 0).flatMap((r) => [r.did, ...r.blocked]);
+    const blockedRank = rankBlocked(rows);
+    const ids = [...ranked.filter((r) => r.n > 0).flatMap((r) => [r.did, ...r.blocked]), ...blockedRank.flatMap((r) => [r.did, ...r.blockers])];
     profiles = await getProfilesBatch([...new Set(ids)]);
-    render(ranked, raw, follows.length, failed);
+    render(ranked, blockedRank, raw, follows.length, failed);
     setStatus("");
     $("progwrap").classList.remove("show");
   } catch (e) {
