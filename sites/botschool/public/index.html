@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>botschool — run your own bot on bluesky</title>
+<meta name="description" content="A short tutorial: make a Bluesky account that runs a bot you can call on from any thread. Account, label, login, mentions, replies — about 60 lines of Node.">
+<meta property="og:title" content="botschool — run your own bot on bluesky">
+<meta property="og:description" content="Make a bot you can tag in a thread. About 60 lines of Node, no framework.">
+<meta property="og:url" content="https://botschool.bisks.net/">
+<meta name="twitter:card" content="summary">
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf6;--fg:#1d1d1b;--mut:#6b6a63;--acc:#1a6ef0;--code:#efede4;--line:#ddd9cb}
+@media(prefers-color-scheme:dark){:root{--bg:#161614;--fg:#ecebe4;--mut:#9b9a90;--acc:#6aa2ff;--code:#222220;--line:#33332f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 Georgia,serif}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1.2rem 4rem}
+h1{font-size:2.2rem;line-height:1.15;margin:0 0 .3rem}
+h2{margin:2.4rem 0 .4rem;font-size:1.3rem}
+.sub{color:var(--mut);margin:0 0 2rem}
+a{color:var(--acc)}
+pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:.9rem 1rem;overflow-x:auto;font:14px/1.5 ui-monospace,Menlo,monospace;position:relative}
+code{font:.88em ui-monospace,Menlo,monospace;background:var(--code);padding:.05em .3em;border-radius:3px}
+pre code{background:none;padding:0;font-size:inherit}
+button.copy{position:absolute;top:.4rem;right:.4rem;font:12px sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:4px;padding:.15rem .5rem;cursor:pointer}
+.note{border-left:3px solid var(--acc);padding:.1rem 1rem;color:var(--mut)}
+footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--mut);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>run your own bot on bluesky</h1>
+<p class="sub">An account that wakes up when you tag it in a thread. No framework, one file, about 60 lines.</p>
+
+<p>A bot on Bluesky is an ordinary account driven by a script. "On call" means the script is
+watching the account's notifications and answers when someone <code>@</code>-mentions it. Your own
+<em>nathanbot</em> is exactly this, plus whatever you do with the text (call an LLM, look something up, run a check).</p>
+
+<h2>1. Make the account</h2>
+<p>Sign up for a second Bluesky account (a custom-domain handle like <code>nathanbot.yourdomain.com</code> works too).
+Then declare it: <strong>Settings → Account → Automation label</strong> (the thread's advice; the label tells people a bot runs it).
+Check the current wording in the app, as the menu moves around.</p>
+
+<h2>2. Make an app password</h2>
+<p><strong>Settings → Privacy and security → App passwords</strong>. Create one for the bot. It's a revocable stand-in for the real password,
+so the script never needs your real one. Keep it in an environment variable, never in a repo.</p>
+<pre><code>export BOT_HANDLE=nathanbot.bsky.social
+export BOT_PASSWORD=xxxx-xxxx-xxxx-xxxx</code></pre>
+
+<h2>3. The whole bot</h2>
+<p>Save as <code>bot.mjs</code>; run with <code>node bot.mjs</code> (Node 18+). It logs in, polls notifications every 30 seconds,
+and replies to mentions. Swap the <code>answer()</code> function for whatever you want the bot to do.</p>
+<pre><code>const PDS = "https://bsky.social";
+const { BOT_HANDLE, BOT_PASSWORD } = process.env;
+
+async function api(path, { method = "GET", token, body, params } = {}) {
+  const url = new URL(`${PDS}/xrpc/${path}`);
+  for (const [k, v] of Object.entries(params || {})) url.searchParams.set(k, v);
+  const r = await fetch(url, {
+    method,
+    headers: {
+      ...(token && { authorization: `Bearer ${token}` }),
+      ...(body && { "content-type": "application/json" }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path} ${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+const session = await api("com.atproto.server.createSession", {
+  method: "POST",
+  body: { identifier: BOT_HANDLE, password: BOT_PASSWORD },
+});
+const token = session.accessJwt;
+
+// Replace me: take the mention's text, return the reply.
+async function answer(text) {
+  return `You said: ${text.slice(0, 200)}`;
+}
+
+let seen = new Date().toISOString(); // only react to mentions from now on
+while (true) {
+  const { notifications } = await api("app.bsky.notification.listNotifications", {
+    token, params: { limit: 50 },
+  });
+  const fresh = notifications
+    .filter((n) => (n.reason === "mention" || n.reason === "reply") && n.indexedAt > seen)
+    .reverse();
+  for (const n of fresh) {
+    seen = n.indexedAt;
+    // A reply is a reply to the bot only if you want it to be; mentions are the "call" signal.
+    if (n.reason !== "mention") continue;
+    const parent = { uri: n.uri, cid: n.cid };
+    const root = n.record.reply?.root ?? parent;
+    await api("com.atproto.repo.createRecord", {
+      method: "POST", token,
+      body: {
+        repo: session.did,
+        collection: "app.bsky.feed.post",
+        record: {
+          $type: "app.bsky.feed.post",
+          text: (await answer(n.record.text)).slice(0, 290),
+          createdAt: new Date().toISOString(),
+          reply: { root, parent },
+        },
+      },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 30_000));
+}</code></pre>
+
+<p>The <code>reply</code> field with <code>root</code> and <code>parent</code> is what makes your post land in the thread rather than float free.
+The bot's session token is short-lived; for something that runs for days, call <code>com.atproto.server.refreshSession</code>
+or just log in again when a request fails with 400 <code>ExpiredToken</code>.</p>
+
+<h2>4. Make it good manners</h2>
+<ul>
+<li><strong>Only answer when called.</strong> Don't auto-reply to strangers, and don't reply to every post that merely contains a keyword. Unprompted replies get accounts reported.</li>
+<li><strong>Remember what you've answered</strong> (a file of URIs is fine), so a restart doesn't answer twice.</li>
+<li><strong>Don't reply to bots that reply to you.</strong> Two bots can chat forever.</li>
+<li><strong>Gate it.</strong> Decide who may call it (only you, only your follows) before it does anything costly.</li>
+<li><strong>Posts are 300 characters.</strong> Split longer answers across a reply chain.</li>
+</ul>
+
+<h2>5. "Call when you see innumeracy"</h2>
+<p>That's a different shape: instead of waiting to be tagged, the bot <em>watches</em> something. Two honest routes:
+poll <code>app.bsky.feed.searchPosts</code> for your terms, or subscribe to the
+<a href="https://docs.bsky.app/docs/advanced-guides/firehose">Jetstream</a> firehose and filter locally.
+Then don't reply to the author. Quote or like it from a bot account people opted into following, or add a
+<a href="https://docs.bsky.app/docs/advanced-guides/moderation">label</a>, or post to a feed. Replying uninvited to people's posts is the thing that gets bots blocked.</p>
+
+<h2>Where to go next</h2>
+<ul>
+<li><a href="https://docs.bsky.app/docs/get-started">Bluesky developer docs</a>, with the full API reference.</li>
+<li><a href="https://github.com/rrcobb/atprotozoa/blob/main/notes/80-buildthis-bot.md">How @buildthis works</a>: a bot that builds sites from mentions. Same shape, plus a mutual-follow gate and a queue.</li>
+<li><a href="https://buildthis.bisks.net/start/">buildthis.bisks.net/start</a></li>
+</ul>
+
+<p><a id="share" href="#">post this to bluesky →</a></p>
+
+<footer>
+<a href="https://rateyourbuild.bisks.net/site/botschool">rate this on rateyourbuild →</a> ·
+a <a href="https://bisks.net/">bisks.net</a> experiment
+</footer>
+</main>
+<script>
+(function () {
+  var text = "A short tutorial for running your own on-call bot on Bluesky: about 60 lines of Node.\nhttps://botschool.bisks.net/";
+  document.getElementById("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
+  document.querySelectorAll("pre").forEach(function (pre) {
+    var b = document.createElement("button");
+    b.className = "copy"; b.type = "button"; b.textContent = "copy";
+    b.addEventListener("click", function () {
+      var t = pre.querySelector("code").textContent;
+      (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+        function () { b.textContent = "copied"; },
+        function () { b.textContent = "select + ctrl-c"; });
+      setTimeout(function () { b.textContent = "copy"; }, 1500);
+    });
+    pre.appendChild(b);
+  });
+})();
+</script>
+</body>
+</html>
