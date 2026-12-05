@@ -185,6 +185,10 @@ const unusedAll = scripts.filter((s) => {
   if (s.id === FALLBACK || s.id === "atprotozoa-watchtower") return false;
   const name = siteOf(s.id);
   if (hosted.has(name)) return true;
+  // atprotozoa-host-N is built from hosts/N; fallback reaches it by service
+  // binding, so it has no route of its own.
+  const host = name.match(/^host-(\d+)$/);
+  if (host && existsSync(`hosts/${host[1]}`)) return false;
   return !existsSync(`sites/${name}`) && !existsSync(name);
 });
 const unused = unusedAll.filter((s) => !domainOf.has(s.id));
