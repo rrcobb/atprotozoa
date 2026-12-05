@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>strudelish — live-code patterns, hear them, draw them, hand them to a bot over MCP</title>
+<meta name="description" content="A tiny strudel/tidal-style pattern language with a piano-roll visualizer and an anonymous MCP server, so a bot can write music, see it, and listen to it.">
+<meta property="og:title" content="strudelish">
+<meta property="og:description" content="A tiny strudel/tidal-style pattern language with a piano-roll visualizer and an anonymous MCP server, so a bot can write music, see it, and listen to it.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://strudelish.bisks.net/">
+<meta property="og:image" content="https://strudelish.bisks.net/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://strudelish.bisks.net/og.png">
+<style>
+:root{--bg:#12101a;--panel:#1b1826;--ink:#ece8f5;--dim:#9a93b0;--acc:#ffb347;--line:#2f2a42}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+h1{margin:0;font-size:28px;letter-spacing:-.5px}
+h1 small{font-size:14px;color:var(--dim);font-weight:400;margin-left:8px}
+p.lede{color:var(--dim);margin:6px 0 16px}
+textarea{width:100%;height:210px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;font:14px/1.5 ui-monospace,Menlo,monospace;resize:vertical}
+textarea:focus{outline:2px solid var(--acc)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+button,select{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.go{background:var(--acc);color:#1a1200;border-color:var(--acc);font-weight:700}
+#msg{color:var(--dim);font-size:13px;min-height:20px}
+#msg.err{color:#ff7b7b;white-space:pre-wrap}
+canvas{width:100%;display:block;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+#roll{height:300px}
+#scope{height:70px;margin-top:8px}
+h2{font-size:18px;margin:28px 0 6px}
+pre,code{font-family:ui-monospace,Menlo,monospace}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:13px;margin:8px 0}
+table{border-collapse:collapse;font-size:14px}td{padding:2px 14px 2px 0;vertical-align:top}td:first-child{font-family:ui-monospace,Menlo,monospace;color:var(--acc);white-space:nowrap}
+a{color:var(--acc)}
+footer{margin-top:36px;color:var(--dim);font-size:13px}
+.legend{font-size:12px;color:var(--dim);margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+<h1>strudelish<small>patterns → sound → picture → MCP</small></h1>
+<p class="lede">Write a pattern, press <b>play</b> (or Ctrl/Cmd+Enter), and watch it scroll by. The same program works for a bot through the anonymous MCP server below: it can read the piano roll, listen to a WAV, and send you a link back here.</p>
+
+<textarea id="code" spellcheck="false" aria-label="strudelish program"></textarea>
+<div class="bar">
+  <button id="play" class="go">▶ play</button>
+  <button id="stop">■ stop</button>
+  <select id="examples" aria-label="examples"></select>
+  <button id="share">share on Bluesky</button>
+  <button id="copy">copy link</button>
+</div>
+<div id="msg"></div>
+<canvas id="roll" aria-label="piano roll"></canvas>
+<canvas id="scope" aria-label="waveform"></canvas>
+<div class="legend" id="legend"></div>
+
+<h2>language</h2>
+<table>
+<tr><td>cpm=30</td><td>cycles per minute</td></tr>
+<tr><td>name[sound]: pattern ; gain=.6 fast=2 oct=-1</td><td>a track. sounds: drums sine saw square tri pluck bell</td></tr>
+<tr><td>bd sn hh oh cp rim tom cb</td><td>drum names (sound <code>drums</code>)</td></tr>
+<tr><td>c3 eb4 f#2 60</td><td>notes (or MIDI numbers) for the other sounds</td></tr>
+<tr><td>a b c d &nbsp; ~</td><td>steps share the cycle evenly; <code>~</code> is a rest</td></tr>
+<tr><td>[a b] &nbsp; [a,b,c]</td><td>sub-group; things played together</td></tr>
+<tr><td>a*3 &nbsp; a/2 &nbsp; a!3 &nbsp; a@3 &nbsp; a _</td><td>faster, slower, repeat, weight, hold</td></tr>
+<tr><td>&lt;a b c&gt;</td><td>one per cycle, alternating</td></tr>
+<tr><td>a(3,8) &nbsp; a(3,8,2) &nbsp; a?</td><td>euclidean rhythm, rotation, randomly dropped</td></tr>
+</table>
+
+<h2>use it from a bot (anonymous MCP)</h2>
+<p>No key, no login. Streamable-HTTP MCP at <code>https://strudelish.bisks.net/mcp</code>, three tools: <b>guide</b>, <b>visualize</b> (text piano roll + stats + a link here), <b>render_audio</b> (a WAV for models that take audio).</p>
+<pre>claude mcp add --transport http strudelish https://strudelish.bisks.net/mcp</pre>
+<pre>{ "mcpServers": { "strudelish": { "type": "http", "url": "https://strudelish.bisks.net/mcp" } } }</pre>
+
+<footer>
+  <a href="https://rateyourbuild.bisks.net/site/strudelish">rate this on rateyourbuild →</a> ·
+  asked for by @caleb.jasik.xyz, riffing on @mlf.one's bot-strudel thread · <a href="https://bisks.net/">more toys</a>
+</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
