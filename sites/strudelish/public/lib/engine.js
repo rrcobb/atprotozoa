@@ -211,20 +211,25 @@ export function parseProgram(code) {
   const errors = [], warnings = [];
   let cpm = 30;
   const tracks = [];
+  const changes = [];
   if (typeof code !== 'string' || !code.trim()) return { cpm, tracks, loop: 1, errors: ['empty program'], warnings };
   if (code.length > MAX_CODE) return { cpm, tracks, loop: 1, errors: [`program is ${code.length} chars; max ${MAX_CODE}`], warnings };
   code.split('\n').forEach((raw, li) => {
     const line = raw.replace(/\/\/.*$/, '').trim();
     if (!line) return;
     const at = `line ${li + 1}`;
-    let m = /^cpm\s*=\s*(\d+(?:\.\d+)?)$/i.exec(line);
+    let m = /^cpm(?:\s*@\s*(\d+(?:\.\d+)?)(?:\s*\.\.\s*(\d+(?:\.\d+)?))?)?\s*=\s*(\d+(?:\.\d+)?)$/i.exec(line);
     if (m) {
-      cpm = parseFloat(m[1]);
-      if (cpm < 1 || cpm > 400) errors.push(`${at}: cpm must be 1..400`);
+      const v = parseFloat(m[3]);
+      if (v < 1 || v > 400) errors.push(`${at}: cpm must be 1..400`);
+      if (m[1] === undefined) { cpm = v; return; }
+      const from = parseFloat(m[1]), to = m[2] === undefined ? undefined : parseFloat(m[2]);
+      if (to !== undefined && to <= from) { errors.push(`${at}: ramp end cycle must be after its start`); return; }
+      changes.push({ at, from, to, cpm: v });
       return;
     }
     m = /^([A-Za-z_][\w-]*)(?:\[([a-z]+)\])?\s*:\s*(.*)$/.exec(line);
-    if (!m) { errors.push(`${at}: expected "name[sound]: pattern" or "cpm=NN"`); return; }
+    if (!m) { errors.push(`${at}: expected "name[sound]: pattern" or "cpm=NN" or "cpm@CYCLE=NN"`); return; }
     const [, name, sound = 'sine', rest] = m;
     if (!SOUNDS.includes(sound)) { errors.push(`${at}: unknown sound "${sound}" (use ${SOUNDS.join(', ')})`); return; }
     const [pat, mods = ''] = rest.split(';');
@@ -255,7 +260,76 @@ export function parseProgram(code) {
   let loop = 1;
   for (const t of tracks) loop = lcm(loop, period(t.node));
   if (loop > MAX_LOOP) { warnings.push(`pattern repeats every ${loop} cycles; only the first ${MAX_LOOP} are rendered`); loop = MAX_LOOP; }
-  return { cpm, tracks, loop, errors, warnings };
+  const tempo = tempoMap(cpm, changes, errors);
+  if (loop > 1 || tracks.length) {
+    for (const c of changes) if (c.from >= loop) warnings.push(`${c.at}: tempo change at cycle ${c.from} is after the ${loop}-cycle loop, never reached`);
+  }
+  return { cpm, tempo, tracks, loop, errors, warnings };
+}
+
+// Tempo map. `cpm=N` is the tempo at cycle 0. `cpm@C=N` jumps to N cycles-per-minute
+// at cycle C; `cpm@C..D=N` glides linearly from the tempo in effect at C to N at D.
+// Segments are {c0, c1, a, b}: cpm runs linearly a -> b over cycles c0..c1, and the
+// last one runs to Infinity.
+function tempoMap(cpm0, changes, errors) {
+  const segs = [];
+  let cur = cpm0, cursor = 0;
+  for (const ch of [...changes].sort((x, y) => x.from - y.from)) {
+    if (ch.from < cursor) { errors.push(`${ch.at}: tempo change at cycle ${ch.from} overlaps an earlier ramp (ends at ${cursor})`); continue; }
+    if (ch.from > cursor) segs.push({ c0: cursor, c1: ch.from, a: cur, b: cur });
+    if (ch.to === undefined) { cursor = ch.from; cur = ch.cpm; continue; }
+    segs.push({ c0: ch.from, c1: ch.to, a: cur, b: ch.cpm });
+    cursor = ch.to; cur = ch.cpm;
+  }
+  segs.push({ c0: cursor, c1: Infinity, a: cur, b: cur });
+  return segs;
+}
+
+const segSec = (g, L) => (Math.abs(g.b - g.a) < 1e-9 ? (60 * L) / g.a : (60 * L / (g.b - g.a)) * Math.log(g.b / g.a));
+
+// Seconds from the start of the loop to cycle position c.
+export function cycleToSec(prog, c) {
+  let t = 0;
+  for (const g of prog.tempo) {
+    if (c <= g.c0) break;
+    if (c <= g.c1) { // partway through this segment: the tempo has only reached cpm(c)
+      const x = c - g.c0;
+      return t + segSec({ a: g.a, b: g.a + ((g.b - g.a) * x) / (g.c1 - g.c0) }, x);
+    }
+    t += segSec(g, g.c1 - g.c0);
+  }
+  return t;
+}
+
+// Inverse of cycleToSec: the cycle position playing at second t.
+export function secToCycle(prog, t) {
+  for (const g of prog.tempo) {
+    const L = g.c1 - g.c0;
+    const span = L === Infinity ? Infinity : segSec(g, L);
+    if (t >= span) { t -= span; continue; }
+    if (Math.abs(g.b - g.a) < 1e-9) return g.c0 + (t * g.a) / 60;
+    const cpm = g.a * Math.exp((t * (g.b - g.a)) / (60 * L));
+    return g.c0 + (L * (cpm - g.a)) / (g.b - g.a);
+  }
+  return 0;
+}
+
+// Most whole cycles (up to `max`) that fit in `sec` seconds, at least 1.
+export function cyclesWithin(prog, sec, max) {
+  let n = 1;
+  while (n < max && cycleToSec(prog, n + 1) <= sec) n++;
+  return n;
+}
+
+// Human-readable tempo summary, e.g. "14 cpm, ramps to 36 over cycles 2..16".
+export function describeTempo(prog) {
+  const bits = [`${prog.tempo[0].a} cpm`];
+  for (const g of prog.tempo) {
+    if (g.a === g.b && g.c0 === 0) continue;
+    if (g.a !== g.b) bits.push(`${g.a > g.b ? 'slows' : 'ramps'} to ${g.b} over cycles ${g.c0}..${g.c1}`);
+    else if (g.c1 === Infinity && g.c0 > 0) bits.push(`${g.a} from cycle ${g.c0}`);
+  }
+  return bits.join(', then ');
 }
 
 // Events starting in cycles [from, to) with absolute start times.

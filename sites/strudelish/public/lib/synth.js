@@ -1,6 +1,6 @@
 // strudelish synth: renders events to samples in plain JS (no WebAudio), so the
 // page and the MCP Worker produce the same sound. The bot hears what you hear.
-import { events } from './engine.js';
+import { events, cycleToSec } from './engine.js';
 
 const TAU = Math.PI * 2;
 
@@ -76,14 +76,14 @@ function tone(buf, i0, sound, midi, durS, g, sr) {
 // Render `cycles` cycles. The tail of the last notes is folded back onto the
 // start so the buffer can loop seamlessly.
 export function renderAudio(prog, cycles, sr) {
-  const spc = (60 / prog.cpm) * sr;
-  const N = Math.round(cycles * spc);
+  const N = Math.round(cycleToSec(prog, cycles) * sr);
   const tail = 2 * sr;
   const buf = new Float32Array(N + tail);
   events(prog, 0, cycles).forEach((e, i) => {
-    const i0 = Math.round(e.start * spc);
+    const t0 = cycleToSec(prog, e.start);
+    const i0 = Math.round(t0 * sr);
     if (e.drum) drum(buf, i0, e.drum, 0.8 * e.gain, sr, i * 7919 + 1);
-    else tone(buf, i0, e.sound, e.midi, e.dur * 0.9 * (60 / prog.cpm), 0.8 * e.gain, sr);
+    else tone(buf, i0, e.sound, e.midi, cycleToSec(prog, e.start + e.dur * 0.9) - t0, 0.8 * e.gain, sr);
   });
   const out = buf.subarray(0, N);
   for (let i = 0; i < tail && i < N; i++) out[i] += buf[N + i];

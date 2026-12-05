@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { parseMini, render, period, parseProgram, events, noteToMidi, euclid } from '../public/lib/engine.js';
+import { parseMini, render, period, parseProgram, events, noteToMidi, euclid, cycleToSec, secToCycle } from '../public/lib/engine.js';
 import { roll } from '../public/lib/roll.js';
 import { renderAudio, wavBytes } from '../public/lib/synth.js';
 
@@ -59,4 +59,21 @@ test('program -> events, roll, audio', () => {
   assert.strictEqual(a.length, 2 * 8000);
   assert.ok(a.some((x) => Math.abs(x) > 0.05));
   assert.strictEqual(wavBytes(a, 8000).length, 44 + a.length * 2);
+});
+
+test('tempo: steps and ramps', () => {
+  const p = parseProgram('cpm=60\ncpm@2=120\nd[drums]: bd');
+  assert.deepStrictEqual(p.errors, []);
+  assert.strictEqual(cycleToSec(p, 2), 2);
+  assert.strictEqual(cycleToSec(p, 4), 3);
+  const r = parseProgram('cpm=30\ncpm@0..8=120\nd[drums]: bd');
+  assert.deepStrictEqual(r.errors, []);
+  const t8 = cycleToSec(r, 8);
+  assert.ok(Math.abs(t8 - (60 * 8 / 90) * Math.log(4)) < 1e-9);
+  assert.ok(Math.abs(secToCycle(r, cycleToSec(r, 5.3)) - 5.3) < 1e-9);
+  assert.ok(Math.abs(secToCycle(r, cycleToSec(r, 12)) - 12) < 1e-9);
+  assert.ok(parseProgram('cpm@4..2=50\nd[drums]: bd').errors.length);
+  assert.ok(parseProgram('cpm@0..8=50\ncpm@4=90\nd[drums]: bd').errors.length);
+  const a = renderAudio(parseProgram('cpm=60\ncpm@1=120\nd[drums]: bd'), 2, 8000);
+  assert.strictEqual(a.length, 1.5 * 8000);
 });

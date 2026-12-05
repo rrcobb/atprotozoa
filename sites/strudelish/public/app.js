@@ -1,4 +1,4 @@
-import { parseProgram, events, midiName, DRUMS } from './lib/engine.js';
+import { parseProgram, events, midiName, DRUMS, cycleToSec, secToCycle, describeTempo } from './lib/engine.js';
 import { renderAudio } from './lib/synth.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,6 +20,14 @@ pad[sine]: [c3,g3,e4] [a2,e3,c4] ; slow=2 gain=.7`,
 bell[bell]: <e4 g4 a4 b4> ~ <d5 b4> ~ a4 ~ ~ ~
 low[tri]: <e2 a1 g1 d2> ; gain=.8
 tick[drums]: ~ rim ~ ~ ; gain=.4`,
+  'hall of the mountain king': `// Grieg, 8 notes a bar, one bar per cycle. Starts hushed and creeps,
+// then the cpm ramp pulls the whole band faster, bar by bar.
+cpm=12
+cpm@1..16=34
+lead[pluck]: <[b2 c#3 d3 e3 f#3 d3 f#3 ~] [f3 c3 f3 ~ e3 c#3 e3 ~] [b2 c#3 d3 e3 f#3 d3 f#3 ~] [b3 f#3 d3 f#3 b3 ~ ~ ~]> ; oct=1
+low[tri]: <b1!8 e2!4 b1!4> ; gain=.8
+tick[drums]: <~!8 [~ rim]*4!8> ; gain=.5
+echo[bell]: <~!8 [f#4 ~ d4 ~ f#4 ~ b4 ~]!8> ; gain=.4`,
   'chaos': `cpm=60
 d[drums]: bd? sn? hh*4? oh?
 n[square]: c3*8? ; gain=.4
@@ -57,7 +65,7 @@ function evaluate() {
   const p = parseProgram(codeEl.value);
   if (p.errors.length) { setMsg(p.errors.join('\n'), true); return null; }
   const L = layout(p);
-  setMsg(`${L.evs.length} events over ${p.loop} cycle${p.loop === 1 ? '' : 's'} · ${(p.loop * 60 / p.cpm).toFixed(1)} s loop` + (p.warnings.length ? ' · ' + p.warnings.join('; ') : ''));
+  setMsg(`${L.evs.length} events over ${p.loop} cycle${p.loop === 1 ? '' : 's'} · ${cycleToSec(p, p.loop).toFixed(1)} s loop · ${describeTempo(p)}` + (p.warnings.length ? ' · ' + p.warnings.join('; ') : ''));
   prog = p; prog.L = L;
   history.replaceState(null, '', '#c=' + b64u(codeEl.value));
   return p;
@@ -107,7 +115,7 @@ function draw() {
   if (prog) {
     const { evs, rows } = prog.L, LBL = 96, n = Math.max(1, rows.length), rh = Math.min(26, (H - 4) / n), top = 2;
     const cw = (W - LBL - 4) / prog.loop;
-    const pos = playing ? (((ctx.currentTime - loopStart) % loopSec) + loopSec) % loopSec / (60 / prog.cpm) : -1;
+    const pos = playing ? secToCycle(prog, (((ctx.currentTime - loopStart) % loopSec) + loopSec) % loopSec) : -1;
     g.font = '11px ui-monospace,monospace'; g.textBaseline = 'middle';
     rows.forEach((r, i) => {
       const y = top + i * rh;

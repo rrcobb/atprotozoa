@@ -1,7 +1,7 @@
 // Stateless MCP server over streamable HTTP (POST /mcp, JSON-RPC 2.0), anonymous.
 // Everything else is served from the static assets.
 // @ts-nocheck — the engine is plain JS shared with the browser.
-import { parseProgram, events, midiName, DRUMS, SOUNDS, MAX_CODE, MAX_LOOP, MAX_TRACKS } from '../public/lib/engine.js';
+import { parseProgram, events, midiName, cycleToSec, cyclesWithin, describeTempo, DRUMS, SOUNDS, MAX_CODE, MAX_LOOP, MAX_TRACKS } from '../public/lib/engine.js';
 import { roll } from '../public/lib/roll.js';
 import { renderAudio, wavBytes, base64 } from '../public/lib/synth.js';
 
@@ -18,7 +18,9 @@ const MAX_AUDIO_SECONDS = 20;
 const GUIDE = `strudelish: a small live-coding language (strudel/tidal-style mini-notation).
 
 PROGRAM = lines of text:
-  cpm=30                      cycles per minute (default 30 = one cycle every 2 s)
+  cpm=30                      cycles per minute at the start (default 30 = one cycle every 2 s)
+  cpm@8=45                    tempo change: jump to 45 cpm at cycle 8 (fractions ok)
+  cpm@2..16=90                tempo ramp: glide from the tempo at cycle 2 to 90 cpm at cycle 16, then hold
   name[sound]: pattern ; gain=.6 fast=2 slow=1 oct=-1
   // comments
 sounds: ${SOUNDS.join(' ')}. "drums" atoms are ${DRUMS.join(' ')}. Other sounds take notes: c3 eb4 f#2 or MIDI numbers (c3 = 48; a bare letter is octave 3).
@@ -68,7 +70,7 @@ function load(a: any) {
 
 function summary(prog: any, cycles: number) {
   const evs = events(prog, 0, cycles);
-  const lines = [`cpm=${prog.cpm} (${(60 / prog.cpm).toFixed(2)} s/cycle) · repeats every ${prog.loop} cycle${prog.loop === 1 ? '' : 's'} · ${evs.length} events in ${cycles} cycle${cycles === 1 ? '' : 's'}`];
+  const lines = [`tempo: ${describeTempo(prog)} · ${cycleToSec(prog, cycles).toFixed(1)} s for ${cycles} cycle${cycles === 1 ? '' : 's'} · repeats every ${prog.loop} cycle${prog.loop === 1 ? '' : 's'} · ${evs.length} events in ${cycles} cycle${cycles === 1 ? '' : 's'}`];
   prog.tracks.forEach((t: any, i: number) => {
     const mine = evs.filter((e: any) => e.track === i);
     let extra = '';
@@ -93,13 +95,12 @@ async function tool(name: string, a: any) {
     }
     case 'render_audio': {
       const prog = load(a);
-      const spc = 60 / prog.cpm;
-      const fit = Math.max(1, Math.floor(MAX_AUDIO_SECONDS / spc));
+      const fit = cyclesWithin(prog, MAX_AUDIO_SECONDS, MAX_LOOP);
       const cycles = Math.min(MAX_LOOP, fit, a?.cycles ?? prog.loop);
       const r = roll(prog, Math.min(cycles, 4));
       const wav = wavBytes(renderAudio(prog, cycles, SR), SR);
       return [
-        { type: 'text', text: `${summary(prog, cycles)}\nrendered ${cycles} cycle${cycles === 1 ? '' : 's'} = ${(cycles * spc).toFixed(1)} s, 16 kHz mono WAV.\n\n${r.text}\n\nOpen and hear it: ${link(String(a.code))}` },
+        { type: 'text', text: `${summary(prog, cycles)}\nrendered ${cycles} cycle${cycles === 1 ? '' : 's'} = ${cycleToSec(prog, cycles).toFixed(1)} s, 16 kHz mono WAV.\n\n${r.text}\n\nOpen and hear it: ${link(String(a.code))}` },
         { type: 'audio', data: base64(wav), mimeType: 'audio/wav' },
       ];
     }
