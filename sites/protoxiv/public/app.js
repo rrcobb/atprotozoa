@@ -4,7 +4,7 @@
 // authors' PDSes.
 
 import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
-import { COLLECTION, watchPapers, getPaper, submitPaper, withdrawPaper, resolveIdentity, recordUrl } from "./lib/papers.js";
+import { COLLECTION, watchPapers, resolveHandle, getPaper, submitPaper, withdrawPaper, resolveIdentity, recordUrl, rememberRepo } from "./lib/papers.js";
 import { typstToHtml, extractMeta } from "./lib/typst.js";
 
 const $ = (id) => document.getElementById(id);
@@ -93,7 +93,20 @@ function renderList() {
     <div class="filters"><input id="q" type="search" placeholder="search titles, abstracts, authors…" value="${esc(state.query)}" /></div>
     <div class="chips" id="chips"></div>
     <div class="status" id="status"></div>
-    <div id="cards"></div>`;
+    <div id="cards"></div>
+    <form class="filters" id="repoForm"><input id="repoIn" placeholder="don't see a paper? add an author's handle" />
+      <button class="ghost" type="submit">look up</button> <span class="status" id="repoStatus"></span></form>`;
+  $("repoForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const st = $("repoStatus");
+    st.textContent = "looking…";
+    const did = await resolveHandle($("repoIn").value);
+    if (!did) { st.textContent = "couldn't resolve that handle"; return; }
+    const before = papers.size;
+    await loadRepo(did);
+    st.textContent = papers.size > before ? `found ${papers.size - before}` : "no protoxiv papers in that repo";
+    paintList();
+  });
   $("q").addEventListener("input", (e) => { state.query = e.target.value; paintList(); });
   paintList();
 }
@@ -110,7 +123,7 @@ function paintList() {
   $("status").textContent = `${total} paper${total === 1 ? "" : "s"}${state.status ? " · " + state.status : ""}`;
   $("cards").innerHTML = shown.length
     ? shown.map(cardHtml).join("")
-    : `<div class="empty">${state.loaded ? 'no papers yet — <a href="#/submit">submit the first one</a>.' : "looking for papers…"}</div>`;
+    : `<div class="empty">${state.loaded ? 'no papers found yet — <a href="#/submit">submit the first one</a>, or add an author below if you know one exists.' : "looking for papers…"}</div>`;
 }
 
 async function renderPaper(did, rkey) {
@@ -277,6 +290,26 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+// One repo on demand, for authors the relay hasn't listed.
+async function loadRepo(did) {
+  const id = await resolveIdentity(did);
+  if (!id.pds) return;
+  const q = new URLSearchParams({ repo: did, collection: COLLECTION, limit: "100" });
+  let cursor;
+  do {
+    if (cursor) q.set("cursor", cursor);
+    const res = await fetch(`${id.pds}/xrpc/com.atproto.repo.listRecords?${q}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    for (const r of data.records || []) {
+      const p = await getPaper(did, r.uri.split("/").pop()).catch(() => null);
+      if (p) papers.set(p.uri, p);
+    }
+    cursor = data.cursor;
+  } while (cursor);
+  if (papers.size) rememberRepo(did);
+}
+
 // --- boot --------------------------------------------------------------------
 
 async function boot() {
@@ -298,6 +331,7 @@ async function boot() {
     repaint = setTimeout(() => { repaint = null; paintList(); }, 150);
   };
   watchPapers({
+    extraDids: session ? [session.did] : [],
     onPaper: (p) => { papers.set(p.uri, p); schedule(); },
     onDelete: (uri) => { papers.delete(uri); schedule(); },
     onStatus: (text, done) => { state.status = text; state.loaded = done || state.loaded; schedule(); },

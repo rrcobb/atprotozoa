@@ -4,7 +4,11 @@
 // copied from sites/catspace/public/lib/global-index.js.
 
 export const COLLECTION = "net.bisks.protoxiv.paper";
-const RELAY = "https://bsky.network";
+// Relays are tried in order for the repo list and merged: a relay only lists a
+// repo once it has seen and indexed a record in the collection, and they don't
+// all catch up at the same speed.
+const RELAYS = ["https://bsky.network", "https://relay1.us-east.bsky.network", "https://relay1.us-west.bsky.network"];
+const KNOWN_KEY = "protoxiv:repos";
 const PLC = "https://plc.directory";
 const JETSTREAM = `wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=${COLLECTION}`;
 // How many repos' PDSes we talk to at once: a browser connection-budget limit,
@@ -96,7 +100,31 @@ async function repoPapers(did) {
 // Starts the backfill and the live stream. `onPaper(paper)` fires for every
 // paper found; `onDelete(uri)` when one is withdrawn; `onStatus(text, done)`
 // for progress. Returns a stop() function.
-export function watchPapers({ onPaper, onDelete, onStatus }) {
+// Repos this browser has seen a paper in or submitted to, so a paper never
+// vanishes from the list just because the relay hasn't indexed it yet.
+function knownRepos() {
+  try { return JSON.parse(localStorage.getItem(KNOWN_KEY) || "[]").filter((d) => typeof d === "string"); } catch (_) { return []; }
+}
+export function rememberRepo(did) {
+  try {
+    const s = new Set(knownRepos());
+    s.add(did);
+    localStorage.setItem(KNOWN_KEY, JSON.stringify([...s]));
+  } catch (_) {}
+}
+
+// Accepts a handle or DID and returns the DID, or null.
+export async function resolveHandle(input) {
+  const h = input.trim().replace(/^@/, "");
+  if (!h) return null;
+  if (h.startsWith("did:")) return h;
+  try {
+    const d = await getJson(`https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(h)}`);
+    return d.did || null;
+  } catch (_) { return null; }
+}
+
+export function watchPapers({ onPaper, onDelete, onStatus, extraDids = [] }) {
   let stopped = false;
   let socket = null;
   let retry = 1000;
@@ -114,7 +142,7 @@ export function watchPapers({ onPaper, onDelete, onStatus }) {
       if (c.operation === "delete") return onDelete(uri);
       const id = await resolveIdentity(e.did);
       const p = toPaper(id, c.rkey, c.record);
-      if (p) onPaper(p);
+      if (p) { rememberRepo(e.did); onPaper(p); }
     };
     socket.onclose = () => {
       if (stopped) return;
@@ -126,19 +154,27 @@ export function watchPapers({ onPaper, onDelete, onStatus }) {
 
   (async () => {
     connect();
-    const dids = [];
-    let cursor;
-    try {
-      do {
-        const q = new URLSearchParams({ collection: COLLECTION, limit: "1000" });
-        if (cursor) q.set("cursor", cursor);
-        const data = await getJson(`${RELAY}/xrpc/com.atproto.sync.listReposByCollection?${q}`);
-        for (const r of data.repos || []) if (r?.did) dids.push(r.did);
-        cursor = data.cursor;
-        if (stopped) return;
-      } while (cursor);
-    } catch (err) {
-      onStatus(`couldn't list repos from the relay (${err.message}); showing live submissions only`, true);
+    const seen = new Set([...extraDids, ...knownRepos()]);
+    const relayErrs = [];
+    await Promise.all(RELAYS.map(async (relay) => {
+      let cursor;
+      try {
+        do {
+          const q = new URLSearchParams({ collection: COLLECTION, limit: "1000" });
+          if (cursor) q.set("cursor", cursor);
+          const data = await getJson(`${relay}/xrpc/com.atproto.sync.listReposByCollection?${q}`);
+          for (const r of data.repos || []) if (r?.did) seen.add(r.did);
+          cursor = data.cursor;
+          if (stopped) return;
+        } while (cursor);
+      } catch (err) {
+        relayErrs.push(err.message);
+      }
+    }));
+    if (stopped) return;
+    const dids = [...seen];
+    if (relayErrs.length === RELAYS.length && !dids.length) {
+      onStatus(`couldn't list repos from the relay (${relayErrs[0]}); showing live submissions only`, true);
       return;
     }
     let done = 0;
@@ -148,7 +184,9 @@ export function watchPapers({ onPaper, onDelete, onStatus }) {
       while (queue.length && !stopped) {
         const did = queue.shift();
         try {
-          for (const p of await repoPapers(did)) onPaper(p);
+          const found = await repoPapers(did);
+          if (found.length) rememberRepo(did);
+          for (const p of found) onPaper(p);
         } catch (_) {
           // one unreachable PDS shouldn't hide everyone else's papers
         }
@@ -178,6 +216,7 @@ export async function submitPaper(session, dpopFetch, paper) {
   });
   if (!res.ok) throw new Error(`submit failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   const j = await res.json();
+  rememberRepo(session.did);
   return j.uri.split("/").pop();
 }
 
