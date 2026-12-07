@@ -20,7 +20,7 @@
 // intent: the frontend-first rewrites rebuild their state in the browser or in
 // KV. See notes/11-durable-objects.md.
 import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 // The personal account that owns bisks.net. Overridable because a laptop can
@@ -32,11 +32,18 @@ const ACCOUNT_ID =
 const API = "https://api.cloudflare.com/client/v4";
 
 // Prefer an explicit API token; otherwise reuse the wrangler OAuth session.
+// `wrangler auth token` refreshes the OAuth token when it has expired; reading
+// ~/.wrangler/config/default.toml directly handed back a stale one and a 401.
 function wranglerOAuthToken() {
-  const cfg = join(homedir(), ".wrangler", "config", "default.toml");
-  if (!existsSync(cfg)) return null;
-  const m = readFileSync(cfg, "utf8").match(/^oauth_token\s*=\s*"([^"]+)"/m);
-  return m ? m[1] : null;
+  try {
+    const out = execFileSync("pnpm", ["exec", "wrangler", "auth", "token", "--json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return JSON.parse(out.slice(out.indexOf("{"))).token || null;
+  } catch {
+    return null;
+  }
 }
 
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN || wranglerOAuthToken();

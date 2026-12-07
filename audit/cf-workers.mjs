@@ -28,7 +28,7 @@
 // Auth: CLOUDFLARE_API_TOKEN if set (a token with Workers Scripts:Read), else
 // the OAuth token `wrangler login` already stored in ~/.wrangler.
 import { readFileSync, readdirSync, existsSync, writeFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const ACCOUNT_ID =
@@ -42,11 +42,18 @@ const CAP = 500;
 // this list they read as orphans.
 const ROOT_WORKERS = ["apex", "fallback", "watchtower", "trigrams"];
 
+// `wrangler auth token` refreshes the OAuth token when it has expired; reading
+// ~/.wrangler/config/default.toml directly handed back a stale one and a 401.
 function wranglerOAuthToken() {
-  const cfg = join(homedir(), ".wrangler", "config", "default.toml");
-  if (!existsSync(cfg)) return null;
-  const m = readFileSync(cfg, "utf8").match(/^oauth_token\s*=\s*"([^"]+)"/m);
-  return m ? m[1] : null;
+  try {
+    const out = execFileSync("pnpm", ["exec", "wrangler", "auth", "token", "--json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return JSON.parse(out.slice(out.indexOf("{"))).token || null;
+  } catch {
+    return null;
+  }
 }
 
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN || wranglerOAuthToken();
