@@ -221,6 +221,27 @@ jobs:
           done
           exit $failed
 
+  # A site that had its own Worker and now has none (retired to a stub, or its
+  # server code dropped) deploys to fallback, but its old Worker keeps the
+  # <name>.bisks.net/* route and keeps serving the old version. This removes
+  # that route and deletes the old Worker, for each such site the deployed
+  # fallback already serves. Usually there are none and it only reads.
+  move-to-fallback:
+    needs: [check, changes, deploy]
+    if: >-
+      always() && needs.check.result == 'success' && needs.changes.result == 'success'
+      && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .tool-versions
+      - env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node audit/cf-cutover.mjs --moved
+
   # Move the last-deployed tag to this commit once everything in the run
   # succeeded, so the next run's `changes` diffs from here. Skipped when check,
   # changes or any deploy chunk failed, which leaves the tag where it was and

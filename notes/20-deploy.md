@@ -112,8 +112,9 @@ account API returns the same misleading 10000 for scope problems. Treat a bare
 `node audit/cf-workers.mjs` inventories the account against the cap, classifies
 every Worker against the repo, and flags routes left behind by a deleted Worker
 (routes are a zone resource, so they can strand the way DO namespaces did). A
-Worker whose site is now hosted shows as HOSTED; those are the ones that are
-safe to delete, via `audit/cf-cutover.mjs`.
+Worker whose site is now hosted shows as HOSTED. The deploy workflow deletes
+those after it deploys (`cf-cutover.mjs --moved`), so one that lingers means
+that job failed or the site has a Custom Domain.
 
 ## Hosted sites
 
@@ -187,11 +188,17 @@ can't find `../build.mjs`.
    site's `wrangler.toml` and `src/` and records it in `fallback/sites.json`.
    Run `node audit/hosted-sites.mjs --apply` to give each a group, and push;
    CI deploys the hosts and fallback with the site in them.
-3. The old Worker still holds the site's explicit route and keeps serving. Once
-   fallback has deployed with the site (`hosted.json` lists it),
-   `node audit/cf-cutover.mjs --routes` removes each such route, waits for
-   fallback to answer, and compares status and body hash of `/` against the old
-   Worker. On a mismatch it puts the route back.
+3. The old Worker still holds the site's explicit route and keeps serving. The
+   deploy workflow's `move-to-fallback` job runs
+   `node audit/cf-cutover.mjs --moved` after every deploy: for each hosted site
+   the deployed fallback lists (`hosted.json`) whose old route is still in
+   place, it removes the route, waits for fallback to answer (putting the route
+   back if it doesn't), and deletes the old Worker. It doesn't compare pages,
+   since a push that moves a site may also change it on purpose, as a
+   retirement to a stub does. For a bulk sweep where nothing should change,
+   `node audit/cf-cutover.mjs --routes` removes the routes and compares status
+   and body hash of `/` against the old Worker, putting the route back on a
+   mismatch.
 4. `node audit/cf-cutover.mjs --workers` then deletes the old Workers, which no
    longer have routes. This is the step that frees cap. It skips any Worker
    that still holds a Custom Domain (29 of the migrated sites did): deleting
@@ -378,8 +385,12 @@ one URL flagged every site on `bisks.net`. There is no safe way to display an
 unfiltered live public image firehose. See `sites/catsofatproto/RETIRED.md` and
 `notes/history/2026-07-deploy-incidents.md`.
 
-The deploy workflow has no delete path; it only runs `wrangler deploy` on
-changed directories. Removing a live Worker or a stale hostname is a manual step.
+Retiring a site that has its own Worker means replacing it with a hosted stub:
+delete its `wrangler.toml` and `src/`, put the stub and a `RETIRED.md` in
+`public/` and the site directory, and add it to `fallback/sites.json`. The
+deploy workflow's `move-to-fallback` job then removes the old Worker and its
+route (step 3 of "Moving a site onto fallback"). That job only handles sites
+fallback serves; removing any other Worker or hostname is still manual.
 
 The five retired sites — `blockledger`, `catsofatproto`, `listbot`,
 `seinfeldify`, `thread-heirloom` — are static stubs with a `RETIRED.md`, and

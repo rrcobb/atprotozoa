@@ -28,11 +28,21 @@
 //                                                # site is hosted, plus route-less orphans
 //   node audit/cf-cutover.mjs --retired          # delete the RETIRED stubs' routes and
 //                                                # Workers (fallback says "nothing here")
+//   node audit/cf-cutover.mjs --moved            # what the deploy workflow runs: for each
+//                                                # hosted site still routed to its old
+//                                                # Worker, delete the route without comparing
+//                                                # pages, then delete the old Worker
+//
+// --moved is for a push that moved a site onto fallback on purpose, often with
+// a changed page (a site retired to a stub), so the --routes comparison would
+// always fail and put the route back. It still waits for fallback to answer
+// and puts the route back if it doesn't. It leaves a Worker that holds a
+// Custom Domain, since deleting that takes the DNS record with it.
 //
 // Auth: CLOUDFLARE_API_TOKEN (Workers Scripts:Edit on the account, Workers
 // Routes:Edit on the zone), else the `wrangler login` OAuth token.
 import { readFileSync, existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -41,11 +51,18 @@ const ZONE_ID = process.env.CLOUDFLARE_ZONE_ID || "1a089c79698cad41f55b2179d7880
 const API = "https://api.cloudflare.com/client/v4";
 const FALLBACK = "atprotozoa-fallback";
 
+// `wrangler auth token` refreshes the OAuth token when it has expired; reading
+// ~/.wrangler/config/default.toml directly handed back a stale one and a 401.
 function wranglerOAuthToken() {
-  const cfg = join(homedir(), ".wrangler", "config", "default.toml");
-  if (!existsSync(cfg)) return null;
-  const m = readFileSync(cfg, "utf8").match(/^oauth_token\s*=\s*"([^"]+)"/m);
-  return m ? m[1] : null;
+  try {
+    const out = execFileSync("pnpm", ["exec", "wrangler", "auth", "token", "--json"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return JSON.parse(out.slice(out.indexOf("{"))).token || null;
+  } catch {
+    return null;
+  }
 }
 
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN || wranglerOAuthToken();
@@ -134,6 +151,33 @@ async function cutOver(name, route) {
   return { name, ok: false, note: `${why}; route restored` };
 }
 
+// A site moved on purpose: remove its route, wait for fallback, delete the old
+// Worker. No page comparison; see --moved above.
+async function moveOver(name, route) {
+  await cf(`/zones/${ZONE_ID}/workers/routes/${route.id}`, { method: "DELETE" });
+  let after = { fallback: false, status: 0 };
+  for (let i = 0; i < 30 && !after.fallback; i++) {
+    await sleep(2000);
+    try {
+      after = await probe(name);
+    } catch {}
+  }
+  if (!after.fallback) {
+    await cf(`/zones/${ZONE_ID}/workers/routes`, {
+      method: "POST",
+      body: JSON.stringify({ pattern: route.pattern, script: route.script }),
+    });
+    return { name, ok: false, note: "fallback never answered within 60s; route restored" };
+  }
+  const others = routes.filter((r) => r.script === route.script && r.id !== route.id);
+  if (others.length) return { name, ok: true, note: `${after.status}; kept ${route.script}, it has other routes` };
+  if (domainOf.has(route.script)) {
+    return { name, ok: true, note: `${after.status}; kept ${route.script}, it holds ${domainOf.get(route.script)}` };
+  }
+  await cf(`/accounts/${ACCOUNT_ID}/workers/scripts/${route.script}?force=true`, { method: "DELETE" });
+  return { name, ok: true, note: `${after.status}; deleted ${route.script}` };
+}
+
 // Run fn over items a few at a time, printing a line every `every` results.
 async function pool(items, size, every, fn) {
   const results = [];
@@ -213,6 +257,14 @@ if (mode === "--plan") {
   const batch = ready.slice(0, limit);
   console.log(`cutting over ${batch.length} sites`);
   report(await pool(batch, 6, 10, ({ name, route }) => cutOver(name, route)));
+} else if (mode === "--moved") {
+  console.log(`moving ${ready.length} sites onto fallback: ${ready.map((x) => x.name).join(" ")}`);
+  if (notDeployed.length) {
+    console.log(`  skipped, not in the deployed fallback yet: ${notDeployed.map((x) => x.name).join(" ")}`);
+  }
+  const results = await pool(ready, 3, 5, ({ name, route }) => moveOver(name, route));
+  for (const r of results.filter((r) => r.ok)) console.log(`  ${r.name}: ${r.note}`);
+  report(results);
 } else if (mode === "--workers") {
   console.log(`deleting ${unused.length} Workers`);
   report(
