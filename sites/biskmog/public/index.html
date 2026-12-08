@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>biskmog — who mogs whom</title>
+<meta name="description" content="Does one Bluesky account biskmog another? Checks which of two handles is mutuals with Rob (bisks.net).">
+<meta property="og:title" content="biskmog">
+<meta property="og:description" content="Does one Bluesky account biskmog another? Mutuals with Rob decides.">
+<meta property="og:url" content="https://biskmog.bisks.net/">
+<meta name="twitter:card" content="summary">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #12121a; color: #eee; display: flex; justify-content: center; }
+  main { width: min(560px, 92vw); padding: 40px 0; }
+  h1 { font-size: 2rem; margin: 0 0 4px; }
+  .sub { color: #9a9ab0; margin: 0 0 24px; }
+  label { display: block; margin: 14px 0 4px; font-size: .85rem; color: #b8b8d0; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 1rem; border-radius: 8px; border: 1px solid #3a3a52; background: #1c1c28; color: #fff; }
+  button { margin-top: 18px; padding: 10px 18px; font-size: 1rem; border: 0; border-radius: 8px; background: #7c5cff; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  #result { margin-top: 26px; padding: 18px; border-radius: 12px; background: #1c1c28; border: 1px solid #3a3a52; }
+  #result[hidden] { display: none; }
+  #verdict { font-size: 1.4rem; font-weight: 700; margin: 0 0 10px; }
+  #verdict.err { color: #ff8a8a; }
+  ul { margin: 0 0 12px; padding-left: 20px; color: #c8c8dc; }
+  a { color: #9fb4ff; }
+  footer { margin-top: 36px; font-size: .8rem; color: #8a8aa0; display: flex; flex-direction: column; gap: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>bisk<span id="cee" style="cursor:pointer">m</span>og</h1>
+  <p class="sub">you biskmog someone when you're mutuals with <a href="https://bsky.app/profile/bisks.net">rob</a> and they aren't.</p>
+  <form id="form" autocomplete="off">
+    <label for="mogger">potential mogger</label>
+    <input id="mogger" placeholder="alice.bsky.social" spellcheck="false" autocapitalize="off">
+    <label for="moggee">potential moggee</label>
+    <input id="moggee" placeholder="bob.bsky.social" spellcheck="false" autocapitalize="off">
+    <button id="go" type="submit">check</button>
+  </form>
+  <section id="result" hidden>
+    <p id="verdict"></p>
+    <ul id="details"></ul>
+    <a id="share" target="_blank" rel="noopener">post this to bluesky →</a>
+  </section>
+  <footer>
+    <a href="https://rateyourbuild.bisks.net/site/biskmog">rate this on rateyourbuild →</a>
+    <a href="https://nanofomo.bisks.net/">November is #NaNoFoMo: pledge not to foom →</a>
+  </footer>
+</main>
+<script src="lib/handle-typeahead.js"></script>
+<script>
+const API = "https://public.api.bsky.app/xrpc/";
+const ROB = "bisks.net";
+const $ = (id) => document.getElementById(id);
+const clean = (s) => s.trim().replace(/^@/, "").toLowerCase();
+
+async function xrpc(method, params) {
+  const r = await fetch(API + method + "?" + new URLSearchParams(params));
+  if (!r.ok) throw new Error(method + " failed (" + r.status + ")");
+  return r.json();
+}
+async function profile(handle) {
+  try { return await xrpc("app.bsky.actor.getProfile", { actor: handle }); }
+  catch (e) { throw new Error("couldn't find @" + handle); }
+}
+// getRelationships answers "is X following / followed by Rob" in one call.
+async function mutualWithRob(robDid, did) {
+  if (did === robDid) return "rob";
+  const d = await xrpc("app.bsky.graph.getRelationships", { actor: robDid, others: did });
+  const rel = (d.relationships || [])[0] || {};
+  return !!(rel.following && rel.followedBy);
+}
+
+$("cee").addEventListener("click", () => {
+  const i = $("mogger"); i.value = "@cee.wtf";
+  i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); i.focus();
+});
+if (window.attachHandleTypeahead) { attachHandleTypeahead($("mogger")); attachHandleTypeahead($("moggee")); }
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const a = clean($("mogger").value), b = clean($("moggee").value);
+  const verdict = $("verdict"), details = $("details");
+  if (!a || !b) return;
+  $("go").disabled = true;
+  $("result").hidden = false; verdict.className = ""; verdict.textContent = "checking…"; details.innerHTML = ""; $("share").hidden = true;
+  try {
+    const [rob, pa, pb] = await Promise.all([profile(ROB), profile(a), profile(b)]);
+    const [ma, mb] = await Promise.all([mutualWithRob(rob.did, pa.did), mutualWithRob(rob.did, pb.did)]);
+    const name = (m) => (m === "rob" ? "rob himself" : m ? "mutuals with rob" : "not mutuals with rob");
+    const A = "@" + pa.handle, B = "@" + pb.handle;
+    let text;
+    if (pa.did === pb.did) text = "you can't biskmog yourself.";
+    else if (ma === "rob") text = A + " is rob. rob biskmogs everyone.";
+    else if (mb === "rob") text = B + " is rob. nobody biskmogs rob.";
+    else if (ma && !mb) text = A + " biskmogs " + B + " 😎";
+    else if (!ma && mb) text = B + " biskmogs " + A + " — wrong way round.";
+    else if (ma && mb) text = "mutual mog: " + A + " and " + B + " are both mutuals with rob.";
+    else text = "no mog: neither " + A + " nor " + B + " is mutuals with rob.";
+    verdict.textContent = text;
+    for (const [h, m] of [[A, ma], [B, mb]]) {
+      const li = document.createElement("li"); li.textContent = h + " — " + name(m); details.appendChild(li);
+    }
+    const sh = $("share");
+    sh.href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text + "\n\nhttps://biskmog.bisks.net/");
+    sh.hidden = false;
+  } catch (err) {
+    verdict.className = "err"; verdict.textContent = err.message || "something went wrong";
+  } finally { $("go").disabled = false; }
+});
+</script>
+</body>
+</html>
