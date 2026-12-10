@@ -5,7 +5,7 @@
 // (the signed-in PDS, plc.directory) are never intercepted because DPoP-bound
 // fetches have to reach the network untouched.
 
-const CACHE = "wardrobe-v1";
+const CACHE = "wardrobe-v2";
 const PRECACHE = [
   "/",
   "/style.css",

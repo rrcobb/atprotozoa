@@ -3,12 +3,13 @@
 import { login, completeLoginIfCallback, getSession, clearSession } from "./oauth.js";
 import { load, commit, op, tid, sample, DEFAULT_CONFIG } from "./store.js";
 import {
-  SLOTS, WEEKDAYS, DEFAULT_WASH_AFTER, washAfterOf, itemStatus, dirtyItems, plan,
+  SLOTS, WEEKDAYS, SLOT_PREFIX, DEFAULT_WASH_AFTER, washAfterOf, itemStatus, dirtyItems, plan,
   program, toICS, outfitLabel, dayNum, dateStr, todayStr,
 } from "./logic.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SLOT_ONE = { top: "top", bottom: "bottom", dress: "dress", shoes: "pair of shoes", outer: "piece of outerwear", accessory: "accessory" };
 const SLOT_LABEL = { top: "tops", bottom: "bottoms", dress: "dresses", shoes: "shoes", outer: "outerwear", accessory: "accessories" };
 
 let session = null;
@@ -51,12 +52,17 @@ function runPlan() {
   return planned;
 }
 
+// a rule's subject: one garment, or a whole category ("slot:top")
+const subjectText = (a) => (String(a).startsWith(SLOT_PREFIX) ? `every <b>${esc(SLOT_ONE[a.slice(SLOT_PREFIX.length)] || a.slice(SLOT_PREFIX.length))}</b>` : `<b>${esc(nameOf(a))}</b>`);
+
 function ruleText(r) {
   const n = nameOf;
   switch (r.kind) {
     case "requires": return `wearing <b>${esc(n(r.a))}</b> means wearing <b>${esc(n(r.b))}</b>`;
     case "avoid": return `never <b>${esc(n(r.a))}</b> with <b>${esc(n(r.b))}</b>`;
     case "avoidColor": return `never <b>${esc(r.colorA)}</b> with <b>${esc(r.colorB)}</b>`;
+    case "requiresSlot": return `${subjectText(r.a)} always comes with <b>${esc(SLOT_LABEL[r.slot] || r.slot)}</b>`;
+    case "avoidSlot": return `${subjectText(r.a)} never has <b>${esc(SLOT_LABEL[r.slot] || r.slot)}</b>`;
     case "rest": return `<b>${esc(n(r.a))}</b> rests ${r.n} day${r.n === 1 ? "" : "s"} between wears`;
     case "notOn": return `<b>${esc(n(r.a))}</b> not on ${(r.days || []).map((d) => WEEKDAYS[d]).join(", ")}`;
     case "style": return `<b>${esc(n(r.a))}</b> goes <b>${esc(r.style)}</b>${r.b ? ` when worn with <b>${esc(n(r.b))}</b>` : ""}`;
@@ -140,11 +146,15 @@ function renderRules() {
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     const A = `<label>garment <select name="a">${itemOptions()}</select></label>`;
+    const slotOpts = (sel) => SLOTS.map((k) => `<option value="${k}"${k === sel ? " selected" : ""}>${SLOT_LABEL[k]}</option>`).join("");
+    const subject = `<label>garment or category <select name="a"><optgroup label="a category">${SLOTS.map((k) => `<option value="${SLOT_PREFIX}${k}">all ${SLOT_LABEL[k]}</option>`).join("")}</optgroup><optgroup label="one garment">${itemOptions()}</optgroup></select></label>`;
     const days = `<div class="days">${WEEKDAYS.map((w, i) => `<label><input type="checkbox" name="day" value="${i}"> ${w}</label>`).join("")}</div>`;
     box.innerHTML = {
       requires: `${A}<label>always comes with <select name="b">${itemOptions()}</select></label>`,
       avoid: `${A}<label>never with <select name="b">${itemOptions()}</select></label>`,
       avoidColor: `<label>color <input name="colorA" list="colorList" required></label><label>never with <input name="colorB" list="colorList" required></label>`,
+      requiresSlot: `${subject}<label>always comes with <select name="slot">${slotOpts("outer")}</select></label>`,
+      avoidSlot: `${subject}<label>never has <select name="slot">${slotOpts("shoes")}</select></label>`,
       rest: `${A}<label>days of rest between wears <input name="n" type="number" min="1" value="2" required></label>`,
       notOn: `${A}<label>not on</label>${days}`,
       style: `${A}<label>styled <input name="style" placeholder="french tuck, untucked, sleeves rolled…" required></label><label>only when worn with (optional) <select name="b"><option value="">anything</option>${itemOptions()}</select></label>`,
@@ -291,6 +301,11 @@ async function onRuleSubmit(e) {
   e.preventDefault();
   const f = e.target, v = (n) => f.elements[n]?.value;
   const r = { kind: ruleKind, createdAt: new Date().toISOString() };
+  if (ruleKind === "requiresSlot" || ruleKind === "avoidSlot") {
+    r.a = v("a"); r.slot = v("slot");
+    if (r.a === SLOT_PREFIX + r.slot) return setStatus("pick a different category than the one it's about", "err");
+    if (!r.a.startsWith(SLOT_PREFIX) && itemById().get(r.a)?.slot === r.slot) return setStatus("that garment is already in that category", "err");
+  }
   if (["requires", "avoid", "rest", "notOn", "style"].includes(ruleKind)) {
     if (!data.items.length) return setStatus("add a garment first", "err");
     r.a = v("a");

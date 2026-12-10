@@ -75,3 +75,28 @@ test("ics is well-formed and the program prints", () => {
   assert.ok(ics.split("\r\n").every((l) => l.length <= 80));
   assert.match(program(items, [{ kind: "rest", a: "boots", n: 1 }], cfg), /rest\(boots, 1\)\./);
 });
+
+test("category rules: a garment always has a slot, a category never has one", () => {
+  const all = [...items, mk("parka", "outer"), mk("blazer", "outer")];
+  const rules = [
+    { kind: "requiresSlot", a: "tee1", slot: "outer" },
+    { kind: "avoidSlot", a: "slot:bottom", slot: "shoes" },
+    { kind: "avoidSlot", a: "tee2", slot: "outer" },
+  ];
+  const r = plan({ items: all, rules, status: itemStatus(all, [], []), config: { ...cfg, horizon: 21 } });
+  assert.equal(r.complete, true);
+  const slotOf = (id) => all.find((i) => i.id === id).slot;
+  for (const d of r.days) {
+    assert.ok(!d.items.some((id) => slotOf(id) === "shoes"), "every day has a bottom, so no shoes");
+    if (d.items.includes("tee1")) assert.ok(d.items.some((id) => slotOf(id) === "outer"));
+    if (d.items.includes("tee2")) assert.ok(!d.items.some((id) => slotOf(id) === "outer"));
+  }
+  assert.ok(r.days.some((d) => d.items.includes("tee1")), "tee1 still gets worn");
+  assert.match(program(all, rules, cfg), /requires_kind\(tee1, outer\)\.\navoid_kind\(kind\(bottom\), shoes\)\./);
+});
+
+test("a requiresSlot with no garment in that slot rules the garment out", () => {
+  const rules = [{ kind: "requiresSlot", a: "tee1", slot: "outer" }];
+  const r = plan({ items, rules, status: status(), config: cfg });
+  assert.ok(r.days.every((d) => !d.items.includes("tee1")));
+});

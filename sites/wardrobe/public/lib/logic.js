@@ -11,7 +11,13 @@
 
 export const SLOTS = ["top", "bottom", "dress", "shoes", "outer", "accessory"];
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-export const RULE_KINDS = ["requires", "avoid", "avoidColor", "rest", "notOn", "style"];
+export const RULE_KINDS = ["requires", "avoid", "avoidColor", "requiresSlot", "avoidSlot", "rest", "notOn", "style"];
+
+// Category rules name a slot instead of a garment. `a` is one garment's id, or
+// "slot:<slot>" for every garment of that kind ("tops always have outerwear");
+// `slot` is the category it needs (requiresSlot) or goes without (avoidSlot).
+export const SLOT_PREFIX = "slot:";
+export const isSlotKind = (k) => k === "requiresSlot" || k === "avoidSlot";
 
 // wears before an item needs washing; 0 = never needs washing (shoes, a coat).
 export const DEFAULT_WASH_AFTER = { top: 1, bottom: 4, dress: 1, shoes: 0, outer: 0, accessory: 0 };
@@ -79,7 +85,7 @@ export function plan({ items, rules, status, config }) {
   const bySlot = {};
   for (const s of SLOTS) bySlot[s] = act.map((it, k) => (it.slot === s ? k : -1)).filter((k) => k >= 0);
 
-  const R = rules.filter((r) => idx.has(r.a) || r.kind === "avoidColor");
+  const R = rules.filter((r) => idx.has(r.a) || r.kind === "avoidColor" || (isSlotKind(r.kind) && String(r.a).startsWith(SLOT_PREFIX)));
   const requires = R.filter((r) => r.kind === "requires" && idx.has(r.b));
   const avoids = R.filter((r) => r.kind === "avoid" && idx.has(r.b));
   const colorAvoids = R.filter((r) => r.kind === "avoidColor");
@@ -89,6 +95,15 @@ export function plan({ items, rules, status, config }) {
     if (r.kind === "notOn" && !cyclic) notOn.set(idx.get(r.a), new Set([...(notOn.get(idx.get(r.a)) || []), ...(r.days || [])]));
   }
   const styleRules = R.filter((r) => r.kind === "style");
+  const needSlots = R.filter((r) => r.kind === "requiresSlot" && SLOTS.includes(r.slot));
+  const noSlots = R.filter((r) => r.kind === "avoidSlot" && SLOTS.includes(r.slot));
+  const matches = (r, i) => r.a === act[i].id || r.a === SLOT_PREFIX + act[i].slot;
+  // slots that must stay empty because something in the outfit goes without them
+  const bannedSlots = (set) => {
+    const out = new Set();
+    for (const r of noSlots) if (set.some((x) => matches(r, x) && act[x].slot !== r.slot)) out.add(r.slot);
+    return out;
+  };
 
   // mutable search state
   let wearsN = act.map((it) => status[it.id]?.since || 0);
@@ -126,9 +141,15 @@ export function plan({ items, rules, status, config }) {
     const slotChoices = [];
     const addSlot = (s) => { const c = bySlot[s].filter((i) => usable(i, d)); slotChoices.push({ s, c }); };
     for (const s of slotsWanted) if (s !== "dress" && bySlot[s].length) addSlot(s);
-    const out = [];
+    const out = [], seen = new Set();
+    const emit = (picked) => {
+      for (const f of finish(picked, d)) {
+        const key = [...f.picked].sort((a, b) => a - b).join(",");
+        if (!seen.has(key)) { seen.add(key); out.push(f); }
+      }
+    };
     const walk = (k, picked) => {
-      if (k === slotChoices.length) { const f = finish(picked, d); if (f) out.push(f); return; }
+      if (k === slotChoices.length) { emit(picked); return; }
       for (const i of slotChoices[k].c) if (compatible(picked, i)) walk(k + 1, [...picked, i]);
     };
     walk(0, []);
@@ -136,7 +157,7 @@ export function plan({ items, rules, status, config }) {
     if (wantsOutfitBody && bySlot.dress.length) {
       const rest = slotChoices.filter((x) => x.s !== "top" && x.s !== "bottom");
       const walkD = (k, picked) => {
-        if (k === rest.length) { const f = finish(picked, d); if (f) out.push(f); return; }
+        if (k === rest.length) { emit(picked); return; }
         for (const i of rest[k].c) if (compatible(picked, i)) walkD(k + 1, [...picked, i]);
       };
       for (const dr of bySlot.dress.filter((i) => usable(i, d))) walkD(0, [dr]);
@@ -151,24 +172,46 @@ export function plan({ items, rules, status, config }) {
     return keyed.map((x) => x.o);
   }
 
-  // apply `requires` (pull in a partner that fits, reject if it can't)
+  // Turn a raw pick into every valid outfit: drop slots the pick goes without,
+  // pull in `requires` partners, then branch over the garments that satisfy each
+  // `requiresSlot` ("this shirt always has outerwear").
   function finish(picked, d) {
-    const set = [...picked];
-    for (let guard = 0; guard < N + 1; guard++) {
-      let grew = false;
-      for (const r of requires) {
-        const a = idx.get(r.a), b = idx.get(r.b);
-        if (!set.includes(a) || set.includes(b)) continue;
-        const sameSlot = set.find((x) => act[x].slot === act[b].slot);
-        const dressClash = (act[b].slot === "top" || act[b].slot === "bottom") && set.some((x) => act[x].slot === "dress");
-        if (sameSlot !== undefined || dressClash) return null;
-        if (!usable(b, d) || !compatible(set, b)) return null;
-        set.push(b); grew = true;
+    const banned = bannedSlots(picked);
+    const start = picked.filter((x) => !banned.has(act[x].slot));
+    const out = [];
+    const close = (set) => {
+      set = [...set];
+      for (let guard = 0; guard < N + 1; guard++) {
+        let grew = false;
+        for (const r of requires) {
+          const a = idx.get(r.a), b = idx.get(r.b);
+          if (!set.includes(a) || set.includes(b)) continue;
+          const sameSlot = set.find((x) => act[x].slot === act[b].slot);
+          const dressClash = (act[b].slot === "top" || act[b].slot === "bottom") && set.some((x) => act[x].slot === "dress");
+          if (sameSlot !== undefined || dressClash) return null;
+          if (!usable(b, d) || !compatible(set, b)) return null;
+          set.push(b); grew = true;
+        }
+        if (!grew) break;
       }
-      if (!grew) break;
-    }
-    for (const r of requires) if (set.includes(idx.get(r.a)) && !set.includes(idx.get(r.b))) return null;
-    return { picked: set };
+      for (const r of requires) if (set.includes(idx.get(r.a)) && !set.includes(idx.get(r.b))) return null;
+      const ban = bannedSlots(set);
+      if (set.some((x) => ban.has(act[x].slot))) return null;
+      return set;
+    };
+    const expand = (set, depth) => {
+      const closed = close(set);
+      if (!closed) return;
+      const unmet = needSlots.find((r) => closed.some((x) => matches(r, x) && act[x].slot !== r.slot) && !closed.some((x) => act[x].slot === r.slot));
+      if (!unmet) { out.push({ picked: closed }); return; }
+      if (depth > needSlots.length) return;
+      const body = unmet.slot === "top" || unmet.slot === "bottom";
+      if (body && closed.some((x) => act[x].slot === "dress")) return;
+      if (unmet.slot === "dress" && closed.some((x) => act[x].slot === "top" || act[x].slot === "bottom")) return;
+      for (const c of bySlot[unmet.slot]) if (usable(c, d) && compatible(closed, c)) expand([...closed, c], depth + 1);
+    };
+    expand(start, 0);
+    return out;
   }
 
   function stylesFor(picked) {
@@ -259,6 +302,8 @@ export function plan({ items, rules, status, config }) {
 
 const atom = (s) => String(s || "x").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "x";
 
+const slotName = (a, name) => (String(a).startsWith(SLOT_PREFIX) ? `kind(${String(a).slice(SLOT_PREFIX.length)})` : name.get(a));
+
 export function program(items, rules, config) {
   const name = new Map(items.map((i) => [i.id, atom(i.name)]));
   const L = ["% facts: what's in the closet"];
@@ -275,6 +320,8 @@ export function program(items, rules, config) {
     if (r.kind === "requires") L.push(`requires(${a}, ${b}).`);
     if (r.kind === "avoid") L.push(`avoid(${a}, ${b}).`);
     if (r.kind === "avoidColor") L.push(`avoid_color(${atom(r.colorA)}, ${atom(r.colorB)}).`);
+    if (r.kind === "requiresSlot") L.push(`requires_kind(${slotName(r.a, name)}, ${r.slot}).`);
+    if (r.kind === "avoidSlot") L.push(`avoid_kind(${slotName(r.a, name)}, ${r.slot}).`);
     if (r.kind === "rest") L.push(`rest(${a}, ${r.n}).`);
     if (r.kind === "notOn") L.push(`not_on(${a}, [${(r.days || []).map((d) => WEEKDAYS[d]).join(", ")}]).`);
     if (r.kind === "style") L.push(r.b ? `style(${a}, ${atom(r.style)}, with(${b})).` : `style(${a}, ${atom(r.style)}).`);

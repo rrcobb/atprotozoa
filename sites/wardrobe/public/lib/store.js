@@ -1,7 +1,7 @@
 // store.js — the wardrobe lives in the signed-in person's own repo, as records in
 // five collections:
 //   net.bisks.wardrobe.item    one per garment (name, slot, color, default style, wash-after)
-//   net.bisks.wardrobe.rule    one per rule (requires / avoid / rest / notOn / style ...)
+//   net.bisks.wardrobe.rule    one per rule (requires / avoid / requiresSlot / avoidSlot / rest / notOn / style ...)
 //   net.bisks.wardrobe.wear    one per garment worn on a date (+ the styling used)
 //   net.bisks.wardrobe.wash    one per garment washed on a date
 //   net.bisks.wardrobe.config  one record, rkey "self": rotation/calendar settings
@@ -104,6 +104,7 @@ export function sample() {
     mk("indigo jeans", "bottom", "indigo", "", 5), mk("khaki chinos", "bottom", "khaki", "", 4),
     mk("black trousers", "bottom", "black", "", 4),
     mk("white sneakers", "shoes", "white"), mk("brown loafers", "shoes", "brown"),
+    mk("tan field jacket", "outer", "tan"),
   ];
   const id = (n) => items.find((i) => i.name === n).id;
   const mkr = (r) => ({ id: tid(), createdAt: now, ...r });
@@ -113,6 +114,7 @@ export function sample() {
     mkr({ kind: "rest", a: id("white sneakers"), n: 1 }),
     mkr({ kind: "style", a: id("navy tee"), style: "untucked", b: id("khaki chinos") }),
     mkr({ kind: "notOn", a: id("white oxford"), days: [0, 6] }),
+    mkr({ kind: "requiresSlot", a: id("rust knit"), slot: "outer" }),
     mkr({ kind: "avoidColor", colorA: "navy", colorB: "black" }),
   ];
   return { items, rules, wears: [], washes: [], config: { ...DEFAULT_CONFIG } };
