@@ -1,4 +1,4 @@
-import { height, newBall, press, step, zoneOf, needsAll, BUTTONS, LIT_SECS, WELLS, PTS } from "./sim.js";
+import { height, newBall, press, step, zoneOf, needsAll, pixieFree, required, sustained, BUTTONS, LIT_SECS, WELLS, PTS } from "./sim.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("stage"), ctx = canvas.getContext("2d");
@@ -11,11 +11,11 @@ const COPY = [
     chips: ["low energy", "muted", "no sparks", "stagnant"],
     toast: "settled into rot… 🍄" },
   { name: "struggle zone",
-    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. The pixie alone can't pump you up from here: it takes pixie + effort + self-improvement, all three, together.",
+    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. The pixie alone can't pump you up from here: it takes pixie + effort + self-improvement, all three, together. Every landed combo builds a habit; with enough habit, effort + self-improvement carry you and the pixie can retire.",
     chips: ["sparks", "jitter", "unstable", "necessary"],
     toast: "struggle zone! it's supposed to feel like this 🔥" },
   { name: "healthy functioning",
-    text: "Warm light, steady ground, confetti on tap. The highest well: calm enough to rest in, energetic enough to build things. Still a well, so keep tending it.",
+    text: "Warm light, steady ground, confetti on tap. The highest well: calm enough to rest in, energetic enough to build things. Still a well, so keep tending it: effort and self-improvement are what make the happiness your own, and the pixie is only a guest.",
     chips: ["sunny", "steady", "growing", "sustainable"],
     toast: "healthy functioning!! ✨" },
 ];
@@ -34,6 +34,7 @@ const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 // ---- state ---------------------------------------------------------------
 const ball = newBall();
 let zb = 0;            // smoothed zone, 0..2, drives every theme blend
+let wasFree = false, wasSustained = false;
 let zone = 0, presses = 0, time = 0, flash = 0, shake = 0;
 let W = 0, H = 0, dpr = 1;
 const parts = [];
@@ -97,6 +98,7 @@ function drawSprite(frame) {
 // ---- interaction ---------------------------------------------------------
 const btn = $("pixie");
 const HINTS = ["", "one button isn't enough here. light all three: pixie + effort + self-improvement", ""];
+const FREE_HINT = "habit is strong enough: effort + self-improvement carry you now. the pixie can rest";
 function hit(name) {
   if (name !== "pixie" && !needsAll(ball)) return; // effort and self-improvement wake up at the struggle zone
   const r = press(ball, name); presses++;
@@ -108,6 +110,11 @@ function hit(name) {
 }
 for (const n of BUTTONS) $(n).addEventListener("click", () => hit(n));
 
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.classList.add("on");
+  clearTimeout(setZone.t); setZone.t = setTimeout(() => t.classList.remove("on"), 2200);
+}
 function setZone(z) {
   zone = z;
   const c = COPY[z];
@@ -123,7 +130,7 @@ function setZone(z) {
 }
 $("share").addEventListener("click", (e) => {
   e.preventDefault();
-  const t = `I'm in the "${COPY[zone].name}" on metastable after ${presses} presses of the angel pixie https://metastable.bisks.net/`;
+  const t = `I'm in the "${COPY[zone].name}" on metastable after ${presses} presses (habit ${Math.round(ball.habit * 100)}%${sustained(ball) ? ", self-sustaining" : ""}) https://metastable.bisks.net/`;
   open("https://bsky.app/intent/compose?text=" + encodeURIComponent(t), "_blank", "noopener");
 });
 
@@ -197,7 +204,18 @@ function frame(now) {
     $(n).classList.toggle("lit", on);
     if (n !== "pixie") $(n).classList.toggle("locked", !all);
   }
-  $("hint").textContent = all ? (nlit ? `${nlit}/3 lit — hit the rest before they fade` : HINTS[1]) : "";
+  const free = pixieFree(ball), need = required(ball).length;
+  $("pixie").classList.toggle("retired", free);
+  $("hint").textContent = all ? (nlit ? `${nlit}/${need} lit — hit the rest before they fade` : free ? FREE_HINT : HINTS[1]) : "";
+  const hab = Math.round(ball.habit * 100);
+  $("hab").textContent = hab; $("habfill").style.width = hab + "%";
+  $("habit").classList.toggle("on", all);
+  $("habit").classList.toggle("free", free);
+  if (free && !wasFree) toast("a habit is forming. the pixie can step back 🌱");
+  wasFree = free;
+  const sus = sustained(ball);
+  if (sus && !wasSustained) { toast("self-sustaining! this one is yours 🌻"); flash = 1; burst("confetti", 80); }
+  wasSustained = sus;
 
   ctx.clearRect(0, 0, W, H);
   ctx.save();
@@ -252,6 +270,7 @@ function frame(now) {
   const jx = w[1] > 0.1 && !reduced ? rnd(-3, 3) * w[1] : 0, jy = w[1] > 0.1 && !reduced ? rnd(-3, 3) * w[1] : 0;
   const x = bx() + jx, y = by() + jy + w[0] * 3, r = 16 - w[0] * 2;
   ctx.save();
+  if (sus) { ctx.strokeStyle = `rgba(255,214,90,${0.5 + 0.3 * Math.sin(time * 4)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r + 8 + 2 * Math.sin(time * 4), 0, 7); ctx.stroke(); }
   if (w[2] > 0.1) { const g = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 3.2); g.addColorStop(0, `rgba(255,240,150,${0.8 * w[2]})`); g.addColorStop(1, "rgba(255,240,150,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 3.2, 0, 7); ctx.fill(); }
   if (w[1] > 0.1) { ctx.shadowColor = "#ff5a36"; ctx.shadowBlur = 24 * w[1]; }
   ctx.fillStyle = rgb(mix("ball", zb)); ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 2;

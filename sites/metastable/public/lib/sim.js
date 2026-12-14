@@ -37,27 +37,50 @@ export function zoneOf(x) {
 
 export const BUTTONS = ["pixie", "effort", "growth"];
 // Past the first barrier the pixie alone can't pump the ball any more: a
-// button stays lit this long, and the kick only lands when all three are lit.
+// button stays lit this long, and the kick only lands when every required
+// button is lit.
 export const LIT_SECS = 1.6;
 export const PARTIAL = 0.12; // a lone press still nudges, just never enough to cross
-const COMBO = 1.8; // three buttons pooled push harder than the lone pixie did
+const COMBO = 1.8; // pooled buttons push harder than the lone pixie did
 
-export function newBall() { return { x: WELLS[0], v: 0, t: 0, lit: { pixie: -99, effort: -99, growth: -99 } }; }
+// Habit is the self-sustaining part: each landed combo builds it, it fades
+// slowly when neglected, and once it's high enough effort + self-improvement
+// carry the climb without the pixie. Leaning on the pixie after that drains it.
+export const PIXIE_FREE = 0.5;   // habit at which the pixie stops being required
+export const SUSTAINED = 0.8;    // habit at which healthy functioning holds itself up
+const HABIT_GAIN = 0.22;         // per landed combo: three combos make a habit
+const HABIT_TEND = 0.05;         // effort / self-improvement pressed while already healthy
+const HABIT_LEAN = 0.06;         // lost per pixie press once the pixie isn't needed
+const HABIT_DECAY = 0.015;       // per second of neglect
+
+export function newBall() { return { x: WELLS[0], v: 0, t: 0, habit: 0, lit: { pixie: -99, effort: -99, growth: -99 } }; }
 
 export function needsAll(ball) { return zoneOf(ball.x) >= 1; }
-export function litCount(ball) { return BUTTONS.filter((b) => ball.t - ball.lit[b] < LIT_SECS).length; }
+export function pixieFree(ball) { return needsAll(ball) && ball.habit >= PIXIE_FREE; }
+export function required(ball) { return pixieFree(ball) ? ["effort", "growth"] : BUTTONS; }
+export function sustained(ball) { return zoneOf(ball.x) === 2 && ball.habit >= SUSTAINED; }
+export function litCount(ball) { return required(ball).filter((b) => ball.t - ball.lit[b] < LIT_SECS).length; }
 
 // Returns "kick" when energy was added, "partial" for a lone press in the
 // struggle zone, "lit" when a button joined the sum but the sum isn't full.
 export function press(ball, button = "pixie") {
   if (!needsAll(ball)) { if (button === "pixie") ball.v += KICK; return button === "pixie" ? "kick" : "partial"; }
+  const free = pixieFree(ball);
+  if (button === "pixie" && free) { // a crutch the climb no longer needs
+    ball.habit = Math.max(0, ball.habit - HABIT_LEAN);
+    ball.v += KICK * PARTIAL;
+    return "partial";
+  }
   ball.lit[button] = ball.t;
-  if (litCount(ball) === BUTTONS.length) {
+  const req = required(ball);
+  if (req.every((b) => ball.t - ball.lit[b] < LIT_SECS)) {
     ball.v = Math.max(ball.v, 0) + KICK * COMBO; // the combined push always shoves forward
     for (const b of BUTTONS) ball.lit[b] = -99; // the sum is spent
+    ball.habit = Math.min(1, ball.habit + HABIT_GAIN);
     return "kick";
   }
   if (button === "pixie") ball.v += KICK * PARTIAL;
+  else if (zoneOf(ball.x) === 2) ball.habit = Math.min(1, ball.habit + HABIT_TEND);
   return "lit";
 }
 
@@ -65,6 +88,7 @@ export function step(ball, dt) {
   const n = Math.max(1, Math.ceil(dt / 0.004)); // small substeps keep the stiff wells stable
   const h = dt / n;
   ball.t += dt;
+  ball.habit = Math.max(0, ball.habit - HABIT_DECAY * dt);
   for (let k = 0; k < n; k++) {
     ball.v += -G * slope(ball.x) * h;
     ball.v *= Math.exp(-FRICTION * h);
