@@ -89,6 +89,10 @@ export function press(ball, button = "pixie") {
 // however hard it's shoved. Same threshold the pixie retires at.
 export const GATE = PIXIE_FREE;
 const CREST = PTS[4][0];
+// Climbing out of rot is a one-way door: the rebound off the gated crest
+// carries more energy than the shallow first barrier holds, so without this
+// a ball that did everything right rolled straight back into rot.
+const DOOR = PTS[2][0];
 export function gated(ball) { return zoneOf(ball.x) === 1 && ball.habit < GATE; }
 
 export function step(ball, dt) {
@@ -104,6 +108,8 @@ export function step(ball, dt) {
     if (wasX <= CREST && ball.x > CREST && ball.habit < GATE) { // no drive yet: can't advance
       ball.x = CREST; ball.v = -Math.abs(ball.v) * 0.3; ball.blocked = ball.t;
     }
+    if (ball.out && ball.x < DOOR) { ball.x = DOOR; ball.v = Math.abs(ball.v) * 0.3; }
+    else if (zoneOf(ball.x) >= 1) ball.out = true;
     if (ball.x < 0) { ball.x = 0; ball.v = Math.abs(ball.v) * 0.4; }
     // healthy never bounces you back: the far wall soaks up the push
     if (ball.x > 1) { ball.x = 1; ball.v = 0; }

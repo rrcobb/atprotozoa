@@ -92,3 +92,13 @@ test("healthy doesn't bounce back after a hard shove", () => {
   const b = toStruggle(); b.habit = 0.9; b.x = WELLS[2]; b.v = 0;
   for (let f = 0; f < 60 * 10; f++) { if (f % 6 === 0) { press(b, "effort"); press(b, "growth"); } step(b, 1 / 60); b.habit = 0.9; assert.equal(zoneOf(b.x), 2); }
 });
+
+test("doing everything right never drops you back into rot", () => {
+  const b = toStruggle();
+  let n = 0;
+  for (let f = 0; f < 60 * 60; f++) { // mash all three, ignoring the gate at first
+    if (f % 8 === 0) press(b, BUTTONS[n++ % 3]);
+    step(b, 1 / 60);
+    assert.ok(zoneOf(b.x) >= 1);
+  }
+});
