@@ -12,12 +12,26 @@ const MAX_ROWS = 300;
 
 // A post matches when it has at least one word from each list. Matching is on whole words
 // (plus common endings) so "good" doesn't fire on "goodbye" or "die" on "diet".
-const POSITIVE = ["good", "glad", "happy", "love", "great", "awesome", "yay", "enjoy", "celebrate", "wonderful", "fun", "deserve", "finally", "best", "proud", "nice", "hell yeah"];
-const VIOLENT = ["dead", "kill", "die", "murder", "stab", "shoot", "slaughter", "execute", "hang", "beat up", "burn", "hurt", "destroy"];
-const wordRe = (list) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((w) => w.replace(/ /g, "\\s+")).join("|")})(?:s|ed|ing|er|ers|d)?(?![\\p{L}\\p{N}])`, "giu");
-const POS_RE = wordRe(POSITIVE);
-const VIO_RE = wordRe(VIOLENT);
-const hasMatch = (re, text) => { re.lastIndex = 0; return re.test(text); };
+// Both lists are editable on the page and saved in this browser's localStorage.
+const DEFAULT_POSITIVE = ["good", "glad", "happy", "love", "great", "awesome", "yay", "enjoy", "celebrate", "wonderful", "fun", "deserve", "finally", "best", "proud", "nice", "hell yeah"];
+const DEFAULT_VIOLENT = ["dead", "kill", "die", "murder", "stab", "shoot", "slaughter", "execute", "hang", "beat up", "burn", "hurt", "destroy"];
+const WORDS_KEY = "familyspam:violence:words";
+const escapeRe = (w) => w.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+// An empty list yields null: a post can't have "at least one word" from nothing, so nothing matches.
+const wordRe = (list) => list.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((w) => escapeRe(w).replace(/ +/g, "\\s+")).join("|")})(?:s|ed|ing|er|ers|d)?(?![\\p{L}\\p{N}])`, "giu") : null;
+const parseWords = (text) => [...new Set(text.split(/[,\n]/).map((w) => w.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))];
+let positive = DEFAULT_POSITIVE.slice();
+let violent = DEFAULT_VIOLENT.slice();
+try {
+  const saved = JSON.parse(localStorage.getItem(WORDS_KEY) || "null");
+  if (saved && Array.isArray(saved.positive) && Array.isArray(saved.violent)) {
+    positive = saved.positive.filter((w) => typeof w === "string");
+    violent = saved.violent.filter((w) => typeof w === "string");
+  }
+} catch {}
+let POS_RE = wordRe(positive);
+let VIO_RE = wordRe(violent);
+const hasMatch = (re, text) => { if (!re) return false; re.lastIndex = 0; return re.test(text); };
 
 const $ = (id) => document.getElementById(id);
 const els = { auth: $("authBar"), msg: $("msg"), feed: $("feed"), status: $("status"), pause: $("pauseBtn") };
@@ -78,6 +92,7 @@ function highlight(text) {
   const frag = document.createDocumentFragment();
   const spans = [];
   for (const [re, cls] of [[POS_RE, "pos"], [VIO_RE, "vio"]]) {
+    if (!re) continue;
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(text))) spans.push({ start: m.index, end: m.index + m[0].length, cls });
@@ -303,6 +318,33 @@ function renderAuth() {
     if (window.attachHandleTypeahead) window.attachHandleTypeahead(i);
   }
 }
+
+// --- word list editor ----------------------------------------------------------
+const posBox = $("posWords"), vioBox = $("vioWords");
+function fillWordBoxes() {
+  posBox.value = positive.join(", ");
+  vioBox.value = violent.join(", ");
+}
+function applyWords(pos, vio) {
+  positive = pos;
+  violent = vio;
+  POS_RE = wordRe(positive);
+  VIO_RE = wordRe(violent);
+  localStorage.setItem(WORDS_KEY, JSON.stringify({ positive, violent }));
+  fillWordBoxes();
+}
+$("wordsForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  applyWords(parseWords(posBox.value), parseWords(vioBox.value));
+  $("wordsMsg").textContent = positive.length && violent.length
+    ? `saved: ${positive.length} positive, ${violent.length} violent. New posts use these lists.`
+    : "saved, but a post needs a word from both lists, so nothing will match until neither is empty.";
+});
+$("wordsReset").addEventListener("click", () => {
+  applyWords(DEFAULT_POSITIVE.slice(), DEFAULT_VIOLENT.slice());
+  $("wordsMsg").textContent = "back to the default lists.";
+});
+fillWordBoxes();
 
 $("ceeHook").addEventListener("click", () => {
   const i = $("handleInput");
