@@ -1,4 +1,4 @@
-import { height, newBall, press, step, zoneOf, WELLS, PTS } from "./sim.js";
+import { height, newBall, press, step, zoneOf, needsAll, BUTTONS, LIT_SECS, WELLS, PTS } from "./sim.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("stage"), ctx = canvas.getContext("2d");
@@ -11,7 +11,7 @@ const COPY = [
     chips: ["low energy", "muted", "no sparks", "stagnant"],
     toast: "settled into rot… 🍄" },
   { name: "struggle zone",
-    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. Keep pressing.",
+    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. The pixie alone can't pump you up from here: it takes pixie + effort + self-improvement, all three, together.",
     chips: ["sparks", "jitter", "unstable", "necessary"],
     toast: "struggle zone! it's supposed to feel like this 🔥" },
   { name: "healthy functioning",
@@ -96,13 +96,17 @@ function drawSprite(frame) {
 
 // ---- interaction ---------------------------------------------------------
 const btn = $("pixie");
-btn.addEventListener("click", () => {
-  press(ball); presses++;
+const HINTS = ["", "one button isn't enough here. light all three: pixie + effort + self-improvement", ""];
+function hit(name) {
+  if (name !== "pixie" && !needsAll(ball)) return; // effort and self-improvement wake up at the struggle zone
+  const r = press(ball, name); presses++;
   $("presses").textContent = presses;
-  btn.classList.add("zap"); setTimeout(() => btn.classList.remove("zap"), 90);
-  burst("dust", 14);
-  shake = Math.max(shake, 0.4);
-});
+  const el = $(name);
+  el.classList.add("zap"); setTimeout(() => el.classList.remove("zap"), 90);
+  if (r === "kick") { burst("dust", name === "pixie" && !needsAll(ball) ? 14 : 40); shake = Math.max(shake, 0.6); if (needsAll(ball)) flash = Math.max(flash, 0.4); }
+  else { burst("dust", 6); shake = Math.max(shake, 0.2); }
+}
+for (const n of BUTTONS) $(n).addEventListener("click", () => hit(n));
 
 function setZone(z) {
   zone = z;
@@ -185,6 +189,15 @@ function frame(now) {
 
   const hp = height(ball.x), pct = Math.round(hp * 100);
   $("hval").textContent = pct; $("fill").style.width = pct + "%";
+
+  const all = needsAll(ball);
+  let nlit = 0;
+  for (const n of BUTTONS) {
+    const on = all && ball.t - ball.lit[n] < LIT_SECS; if (on) nlit++;
+    $(n).classList.toggle("lit", on);
+    if (n !== "pixie") $(n).classList.toggle("locked", !all);
+  }
+  $("hint").textContent = all ? (nlit ? `${nlit}/3 lit — hit the rest before they fade` : HINTS[1]) : "";
 
   ctx.clearRect(0, 0, W, H);
   ctx.save();
