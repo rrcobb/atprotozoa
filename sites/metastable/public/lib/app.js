@@ -11,11 +11,11 @@ const COPY = [
     chips: ["low energy", "muted", "no sparks", "stagnant"],
     toast: "settled into rot… 🍄" },
   { name: "struggle zone",
-    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. The pixie alone can't pump you up from here: it takes pixie + effort + self-improvement, all three, together. Every landed combo builds a habit; with enough habit, effort + self-improvement carry you and the pixie can retire.",
+    text: "Loud, hot and glitchy: embers, static, warning lights, a ball that can't sit still. It looks like a step backwards from rot, but it's the toll booth, not the destination. The pixie alone can't pump you up from here: it takes pixie + work + self-improvement, all three, together. Every landed combo builds a habit; with enough habit, work + self-improvement carry you and the pixie can retire.",
     chips: ["sparks", "jitter", "unstable", "necessary"],
     toast: "struggle zone! it's supposed to feel like this 🔥" },
   { name: "healthy functioning",
-    text: "Warm light, steady ground, confetti on tap. The highest well: calm enough to rest in, energetic enough to build things. Still a well, so keep tending it: effort and self-improvement are what make the happiness your own, and the pixie is only a guest.",
+    text: "Warm light, steady ground, confetti on tap. The highest well: calm enough to rest in, energetic enough to build things. Still a well, so keep tending it: work and self-improvement are what make the happiness your own, and the pixie is only a guest.",
     chips: ["sunny", "steady", "growing", "sustainable"],
     toast: "healthy functioning!! ✨" },
 ];
@@ -97,8 +97,8 @@ function drawSprite(frame) {
 
 // ---- interaction ---------------------------------------------------------
 const btn = $("pixie");
-const HINTS = ["", "one button isn't enough here. light all three: pixie + effort + self-improvement", ""];
-const FREE_HINT = "habit is strong enough: effort + self-improvement carry you now. the pixie can rest";
+const HINTS = ["", "one button isn't enough here. light all three: pixie + work + self-improvement", ""];
+const FREE_HINT = "habit is strong enough: work + self-improvement carry you now. the pixie can rest";
 function hit(name) {
   if (name !== "pixie" && !needsAll(ball)) return; // effort and self-improvement wake up at the struggle zone
   const r = press(ball, name); presses++;
