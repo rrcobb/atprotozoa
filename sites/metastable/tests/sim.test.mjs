@@ -80,3 +80,15 @@ test("habit fades when neglected, and healthy holds itself up only with a strong
   run(b, 30);
   assert.ok(!sustained(b));
 });
+
+import { GATE } from "../public/lib/sim.js";
+test("without habit the ball can't cross into healthy, however hard it's pushed", () => {
+  const b = toStruggle();
+  for (let f = 0; f < 60 * 10; f++) { b.v = 3; step(b, 1 / 60); b.habit = 0; }
+  assert.equal(zoneOf(b.x), 1);
+  assert.ok(GATE > 0);
+});
+test("healthy doesn't bounce back after a hard shove", () => {
+  const b = toStruggle(); b.habit = 0.9; b.x = WELLS[2]; b.v = 0;
+  for (let f = 0; f < 60 * 10; f++) { if (f % 6 === 0) { press(b, "effort"); press(b, "growth"); } step(b, 1 / 60); b.habit = 0.9; assert.equal(zoneOf(b.x), 2); }
+});

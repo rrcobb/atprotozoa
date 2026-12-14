@@ -1,4 +1,4 @@
-import { height, newBall, press, step, zoneOf, needsAll, pixieFree, required, sustained, BUTTONS, LIT_SECS, WELLS, PTS } from "./sim.js";
+import { height, newBall, press, step, zoneOf, needsAll, pixieFree, required, sustained, gated, BUTTONS, LIT_SECS, WELLS, PTS } from "./sim.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("stage"), ctx = canvas.getContext("2d");
@@ -98,6 +98,7 @@ function drawSprite(frame) {
 // ---- interaction ---------------------------------------------------------
 const btn = $("pixie");
 const HINTS = ["", "one button isn't enough here. light all three: pixie + work + self-improvement", ""];
+const GATE_HINT = "the crest holds until you have drive: land combos to build habit before you can advance";
 const FREE_HINT = "habit is strong enough: work + self-improvement carry you now. the pixie can rest";
 function hit(name) {
   if (name !== "pixie" && !needsAll(ball)) return; // effort and self-improvement wake up at the struggle zone
@@ -206,7 +207,7 @@ function frame(now) {
   }
   const free = pixieFree(ball), need = required(ball).length;
   $("pixie").classList.toggle("retired", free);
-  $("hint").textContent = all ? (nlit ? `${nlit}/${need} lit — hit the rest before they fade` : free ? FREE_HINT : HINTS[1]) : "";
+  $("hint").textContent = all ? (nlit ? `${nlit}/${need} lit — hit the rest before they fade` : free ? FREE_HINT : ball.t - (ball.blocked ?? -99) < 3 && gated(ball) ? GATE_HINT : HINTS[1]) : "";
   const hab = Math.round(ball.habit * 100);
   $("hab").textContent = hab; $("habfill").style.width = hab + "%";
   $("habit").classList.toggle("on", all);

@@ -84,6 +84,13 @@ export function press(ball, button = "pixie") {
   return "lit";
 }
 
+// Self-sustaining drive is what carries you from struggle into health: below
+// this much habit the second barrier is a hard crest the ball rolls back from,
+// however hard it's shoved. Same threshold the pixie retires at.
+export const GATE = PIXIE_FREE;
+const CREST = PTS[4][0];
+export function gated(ball) { return zoneOf(ball.x) === 1 && ball.habit < GATE; }
+
 export function step(ball, dt) {
   const n = Math.max(1, Math.ceil(dt / 0.004)); // small substeps keep the stiff wells stable
   const h = dt / n;
@@ -92,8 +99,13 @@ export function step(ball, dt) {
   for (let k = 0; k < n; k++) {
     ball.v += -G * slope(ball.x) * h;
     ball.v *= Math.exp(-FRICTION * h);
+    const wasX = ball.x;
     ball.x += ball.v * h;
+    if (wasX <= CREST && ball.x > CREST && ball.habit < GATE) { // no drive yet: can't advance
+      ball.x = CREST; ball.v = -Math.abs(ball.v) * 0.3; ball.blocked = ball.t;
+    }
     if (ball.x < 0) { ball.x = 0; ball.v = Math.abs(ball.v) * 0.4; }
-    if (ball.x > 1) { ball.x = 1; ball.v = -Math.abs(ball.v) * 0.4; }
+    // healthy never bounces you back: the far wall soaks up the push
+    if (ball.x > 1) { ball.x = 1; ball.v = 0; }
   }
 }
