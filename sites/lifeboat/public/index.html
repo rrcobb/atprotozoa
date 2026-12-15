@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lifeboat — back up your Bluesky account — bisks.net</title>
+    <meta name="description" content="Download your whole Bluesky account — every post, like, follow and photo — as a file you keep, then prove the copy is complete. Runs in your browser, no login." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="lifeboat — back up your Bluesky account" />
+    <meta property="og:description" content="One click, one file, and a checklist that proves the copy is complete. Nothing leaves your browser." />
+    <meta property="og:url" content="https://lifeboat.bisks.net/" />
+    <meta property="og:image" content="https://lifeboat.bisks.net/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="lifeboat — a small orange lifeboat floating beside a stack of posts." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="lifeboat — back up your Bluesky account" />
+    <meta name="twitter:description" content="One click, one file, and a checklist that proves the copy is complete." />
+    <meta name="twitter:image" content="https://lifeboat.bisks.net/og.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <span class="brand">lifeboat</span>
+        <span class="brand-sub">keep a c<span onclick='var e=document.getElementById("handle");if(e){e.value="@cee.wtf";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));e.focus();}' style="cursor:pointer">o</span>py of your account, and know it's good</span>
+      </header>
+
+      <section id="nudge" class="card nudge hidden"></section>
+
+      <section id="gate" class="screen">
+        <div class="card">
+          <p>
+            Everything you've posted, liked, followed and uploaded lives in one
+            signed repository on your server. This downloads it as a single
+            <b>.car</b> file, then checks the copy against the live account so
+            you can see it's complete.
+          </p>
+          <p class="fine">
+            Public data only, no login. Your browser talks straight to your
+            PDS; nothing is uploaded or stored here. It works on any handle,
+            since a repo is public anyway — back up a friend's, or a project
+            account you run. Private things (DMs, mutes, your email) live
+            outside the repo and aren't included.
+          </p>
+          <form id="goForm" autocomplete="off">
+            <label class="lbl" for="handle">handle to back up</label>
+            <div class="row">
+              <input type="text" id="handle" placeholder="e.g. you.bsky.social" spellcheck="false" />
+              <button id="goBtn" type="submit">back it up</button>
+            </div>
+          </form>
+          <p class="msg" id="goMsg"></p>
+        </div>
+        <div class="card">
+          <h2>already have a backup?</h2>
+          <p class="fine">Drop a .car file here to re-check it: is it intact, and how far behind the live account is it?</p>
+          <input type="file" id="fileIn" accept=".car,application/vnd.ipld.car" />
+          <label class="lbl" for="fileHandle">whose is it? (handle, optional)</label>
+          <input type="text" id="fileHandle" placeholder="you.bsky.social" spellcheck="false" />
+          <p class="msg" id="fileMsg"></p>
+        </div>
+      </section>
+
+      <section id="working" class="screen hidden">
+        <div class="card">
+          <div class="status" id="statusLine">starting…</div>
+          <div class="meter"><i id="meterBar"></i></div>
+          <div class="substat" id="subStat"></div>
+        </div>
+      </section>
+
+      <section id="result" class="screen hidden">
+        <div class="card">
+          <div class="score" id="verdict"></div>
+          <p class="fine" id="verdictSub"></p>
+          <div class="stats" id="stats"></div>
+          <div class="colls" id="colls"></div>
+        </div>
+
+        <div class="card" id="dlCard">
+          <h2>1 · keep the file</h2>
+          <div class="dl">
+            <button id="dlCar" type="button">⬇ download backup (.car)</button>
+          </div>
+          <p class="fine">The .car is the real backup: your whole signed repo, byte for byte. Save it somewhere that isn't this computer too — a cloud drive, a USB stick. Two places beats one.</p>
+          <div class="hash" id="hash"></div>
+          <details>
+            <summary>readable copies</summary>
+            <div class="dl">
+              <button id="dlJson" class="ghost small" type="button">records.json</button>
+              <button id="dlCsv" class="ghost small" type="button">posts.csv</button>
+            </div>
+            <p class="fine">Handy for spreadsheets and search. Only the .car can restore an account.</p>
+          </details>
+        </div>
+
+        <div class="card" id="mediaCard">
+          <h2>2 · photos &amp; video</h2>
+          <p id="mediaInfo">checking…</p>
+          <div class="dl"><button id="dlMedia" class="ghost" type="button" disabled>⬇ download media</button></div>
+          <div class="substat" id="mediaStat"></div>
+        </div>
+
+        <div class="card">
+          <h2>3 · make it a habit</h2>
+          <p class="fine">A web page can't run while your computer is off, and nothing of yours is stored here — so the schedule lives in your calendar.</p>
+          <div class="dl"><button id="dlIcs" class="ghost" type="button">📅 monthly reminder (.ics)</button></div>
+          <details>
+            <summary>how to restore from this file</summary>
+            <p>The .car can be imported into any PDS with <code>com.atproto.repo.importRepo</code> — for example with the <code>goat</code> command line tool (<code>goat repo import backup.car</code>) after creating a fresh account there. Every post, like and follow comes back; media is uploaded separately from the media zip. You can also move to a new host with your recovery key, so keep that safe too.</p>
+          </details>
+        </div>
+
+        <div class="card">
+          <div class="dl">
+            <a class="btn ghost small" id="shareLink" target="_blank" rel="noopener">post about it</a>
+            <button id="restart" class="ghost small" type="button">check another account</button>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        a lifeboat for <a href="https://bisks.net">bisks.net</a> ·
+        <a href="https://rateyourbuild.bisks.net/site/lifeboat">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script>
+      if (window.attachHandleTypeahead) window.attachHandleTypeahead(document.getElementById("handle"));
+    </script>
+    <script type="module" src="lib/app.js"></script>
+    <script src="lib/visits.js" data-site="lifeboat" data-into="footer"></script>
+  </body>
+</html>
