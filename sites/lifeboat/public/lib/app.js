@@ -4,6 +4,7 @@ import {
   downloadBlobsZipped, inspect, recordsJson, postsCsv, reminderIcs, loadLast, saveLast, fmtBytes,
 } from "./lifeboat.js";
 import { CAR_MAX_BYTES } from "./car.js";
+import { wantedUris, hydratePosts, hydrateProfiles, buildPayload, buildViewerHtml } from "./viewer.js";
 
 const $ = (id) => document.getElementById(id);
 const screens = { gate: $("gate"), working: $("working"), result: $("result") };
@@ -120,6 +121,8 @@ async function runBackup(acctIn, preloaded) {
     renderResult(acct, size, report, sha, live, blobCount, !bytes, label);
     $("dlCard").classList.toggle("hidden", !!preloaded);
     $("dlJson").disabled = $("dlCsv").disabled = !report;
+    $("dlViewer").disabled = $("dlViewerLite").disabled = !report;
+    $("viewerStat").textContent = report ? "" : "this file was too big to open in the tab, so the viewer can't be built from it.";
     $("mediaInfo").textContent = blobCount
       ? `${blobCount.toLocaleString()} uploaded file${blobCount === 1 ? "" : "s"}. They live next to the repo, not inside it, so they're fetched one by one and zipped.`
       : blobCount === 0 ? "No uploaded photos or video on this account." : "Couldn't list this account's media.";
@@ -173,6 +176,36 @@ $("dlJson").addEventListener("click", () => current?.report && download(recordsJ
 $("dlCsv").addEventListener("click", () => current?.report && download(postsCsv(current.acct.did, current.report.records).blob, current.name + "-posts.csv"));
 $("dlIcs").addEventListener("click", () => current && download(reminderIcs(current.acct.handle), "lifeboat-monthly.ics"));
 $("restart").addEventListener("click", () => { $("goMsg").textContent = ""; show("gate"); });
+
+async function makeViewer(full) {
+  if (!current || !current.report) return;
+  const btns = [$("dlViewer"), $("dlViewerLite")];
+  const stat = $("viewerStat");
+  btns.forEach((b) => (b.disabled = true));
+  try {
+    const { acct, report } = current;
+    let posts = new Map(), profiles = new Map();
+    // Lite still looks up your own posts that carry photos, since records only hold raw blob refs.
+    const uris = full ? wantedUris(acct.did, report.records)
+      : wantedUris(acct.did, report.records.filter((r) => r.collection === "app.bsky.feed.post")).filter((u) => u.startsWith("at://" + acct.did + "/"));
+    stat.textContent = `looking up ${uris.length.toLocaleString()} posts…`;
+    posts = await hydratePosts(uris, (d, t) => { stat.textContent = `looking up posts: ${d.toLocaleString()} / ${t.toLocaleString()} batches`; });
+    if (full) {
+      const dids = report.records.filter((r) => r.collection === "app.bsky.graph.follow" && r.value && r.value.subject).map((r) => r.value.subject);
+      profiles = await hydrateProfiles(dids, (d, t) => { stat.textContent = `looking up who you follow: ${d.toLocaleString()} / ${t.toLocaleString()} batches`; });
+    }
+    const payload = buildPayload({ did: acct.did, handle: acct.handle, rev: report.rev, records: report.records, posts, profiles });
+    const blob = buildViewerHtml(payload);
+    download(blob, current.name + "-viewer.html");
+    const gone = Object.values(payload.refs).filter((v) => !v).length;
+    stat.textContent = `saved ${fmtBytes(blob.size)} · ${payload.posts.length.toLocaleString()} posts, ${payload.likes.length.toLocaleString()} likes, ${payload.reposts.length.toLocaleString()} reposts` + (gone ? ` · ${gone.toLocaleString()} referenced posts are gone or unreachable (shown as links)` : "");
+  } catch (e) {
+    stat.textContent = "viewer failed: " + (e.message || e);
+  }
+  btns.forEach((b) => (b.disabled = false));
+}
+$("dlViewer").addEventListener("click", () => makeViewer(true));
+$("dlViewerLite").addEventListener("click", () => makeViewer(false));
 
 $("dlMedia").addEventListener("click", async () => {
   if (!current || !current.blobCids.length) return;
