@@ -35,6 +35,12 @@
   .post .who { font-size:.8rem; color:var(--mute); margin-bottom:4px; }
   .post .who a { color:inherit; }
   .post .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .media { display:grid; gap:4px; margin-top:8px; grid-template-columns:repeat(2,1fr); }
+  .media.one { grid-template-columns:1fr; }
+  .media img, .media video { width:100%; max-height:420px; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#000; display:block; }
+  .media.one img, .media.one video { object-fit:contain; }
+  .media a.vid { position:relative; display:block; }
+  .media a.vid::after { content:"▶ video"; position:absolute; left:8px; bottom:8px; background:rgba(0,0,0,.65); color:#fff; font-size:.75rem; padding:2px 8px; border-radius:99px; }
   #empty { color: var(--mute); text-align:center; padding: 24px 0; }
   footer { margin-top: 40px; color:var(--mute); font-size:.85rem; }
   footer a { color: inherit; }
@@ -139,7 +145,7 @@
       // The model handles roughly one post at a time, far slower than the firehose.
       // So it always works on the newest post; whatever arrived while it was busy is dropped.
       if (pending) skipped++;
-      pending = { did: m.did, rkey: m.commit.rkey, text };
+      pending = { did: m.did, rkey: m.commit.rkey, text, embed: m.commit.record?.embed };
       pump(runToken);
     };
     ws.onclose = () => { if (running && runToken === runId) setTimeout(() => running && runToken === runId && connect(runToken), 1500); };
@@ -165,6 +171,63 @@
     busy = false;
   }
 
+  // Turn a post's embed (images, video, link card, or either inside a quote-with-media)
+  // into elements. Blobs are served by the Bluesky CDN keyed by the author's DID + blob CID.
+  function mediaFor(post) {
+    let e = post.embed;
+    if (e && e.$type === "app.bsky.embed.recordWithMedia") e = e.media;
+    if (!e) return null;
+    const post_url = `https://bsky.app/profile/${post.did}/post/${post.rkey}`;
+    const box = document.createElement("div");
+    box.className = "media";
+    if (e.$type === "app.bsky.embed.images") {
+      const imgs = e.images || [];
+      imgs.forEach((im) => {
+        const cid = im.image?.ref?.$link;
+        if (!cid) return;
+        const a = document.createElement("a");
+        a.href = `https://cdn.bsky.app/img/feed_fullsize/plain/${post.did}/${cid}@jpeg`;
+        a.target = "_blank"; a.rel = "noopener";
+        const img = document.createElement("img");
+        img.loading = "lazy"; img.alt = im.alt || "";
+        img.src = `https://cdn.bsky.app/img/feed_thumbnail/plain/${post.did}/${cid}@jpeg`;
+        a.append(img); box.append(a);
+      });
+      if (imgs.length === 1) box.classList.add("one");
+    } else if (e.$type === "app.bsky.embed.video") {
+      const cid = e.video?.ref?.$link;
+      if (!cid) return null;
+      const base = `https://video.bsky.app/watch/${post.did}/${cid}`;
+      box.classList.add("one");
+      const poster = `${base}/thumbnail.jpg`;
+      const probe = document.createElement("video");
+      if (probe.canPlayType("application/vnd.apple.mpegurl")) {
+        probe.controls = true; probe.preload = "none"; probe.playsInline = true;
+        probe.poster = poster; probe.src = `${base}/playlist.m3u8`;
+        if (e.alt) probe.setAttribute("aria-label", e.alt);
+        box.append(probe);
+      } else {
+        // No native HLS in this browser: show the poster and open the post to play it.
+        const a = document.createElement("a");
+        a.className = "vid"; a.href = post_url; a.target = "_blank"; a.rel = "noopener";
+        const img = document.createElement("img");
+        img.loading = "lazy"; img.alt = e.alt || "video"; img.src = poster;
+        a.append(img); box.append(a);
+      }
+    } else if (e.$type === "app.bsky.embed.external") {
+      const cid = e.external?.thumb?.ref?.$link;
+      if (!cid) return null;
+      box.classList.add("one");
+      const a = document.createElement("a");
+      a.href = e.external.uri; a.target = "_blank"; a.rel = "noopener noreferrer";
+      const img = document.createElement("img");
+      img.loading = "lazy"; img.alt = e.external.title || "";
+      img.src = `https://cdn.bsky.app/img/feed_thumbnail/plain/${post.did}/${cid}@jpeg`;
+      a.append(img); box.append(a);
+    } else return null;
+    return box.children.length ? box : null;
+  }
+
   async function show(post) {
     empty.hidden = true;
     const card = document.createElement("div");
@@ -179,6 +242,8 @@
     const txt = document.createElement("div");
     txt.className = "txt"; txt.textContent = post.text;
     card.append(who, txt);
+    const media = mediaFor(post);
+    if (media) card.append(media);
     feed.prepend(card);
     try {
       const r = await fetch("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(post.did));
