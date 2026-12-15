@@ -60,7 +60,7 @@
       <button id="go" type="submit">start</button>
       <button id="stop" type="button" hidden>stop</button>
     </div>
-    <label for="filter" class="l2">…and only ask the AI about posts containing <small>(optional; comma-separated = any of)</small></label>
+    <label for="filter" class="l2">…and only ask the AI about posts containing the word <small>(optional; whole words, comma-separated = any of)</small></label>
     <input id="filter" type="text" autocomplete="off" placeholder="cat, kitten">
     <p class="ex">try:
       <a data-ex="complaint about public transit">transit complaint</a>
@@ -137,10 +137,9 @@
       if (text.length < 15) return;
       seen++;
       // Cheap pre-filter: the model is far slower than the firehose, so only posts
-      // containing a filter term (case-insensitive) are worth its time.
+      // containing a filter term as a whole word (case-insensitive) are worth its time.
       if (terms.length) {
-        const lower = text.toLowerCase();
-        if (!terms.some((t) => lower.includes(t))) { if (seen % 50 === 0) stats(); return; }
+        if (!terms.some((re) => re.test(text))) { if (seen % 50 === 0) stats(); return; }
       }
       // The model handles roughly one post at a time, far slower than the firehose.
       // So it always works on the newest post; whatever arrived while it was busy is dropped.
@@ -266,7 +265,10 @@
     if (!description || !("LanguageModel" in self)) return;
     stop();
     checked = matched = skipped = seen = 0;
-    terms = filterIn.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+    // Whole-word match: a term must not touch a letter, digit or underscore on either side,
+    // so "ai" matches "ai." and "AI," but not "harebrained".
+    terms = filterIn.value.split(",").map((t) => t.trim()).filter(Boolean).map((t) =>
+      new RegExp("(?<![\\p{L}\\p{N}_])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\p{L}\\p{N}_])", "iu"));
     feed.textContent = "";
     running = true;
     const token = ++runId;
