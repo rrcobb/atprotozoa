@@ -7,6 +7,8 @@ const TYPES = [
   { id: 'pampas', name: 'pampas grass', desc: 'Towering plumes. Technically not a lawn; spiritually a hug.', h: 190, dens: 0.18, w: 5, hue: 55, sat: 30, light: 62, sway: 1.5, soft: 0.4, plume: 1 },
   { id: 'clover', name: 'clover lawn', desc: 'Low, bumpy, flecked with white blossoms. Bees are already here.', h: 20, dens: 1.3, w: 3, hue: 135, sat: 50, light: 36, sway: 0.3, soft: 1, clover: 1 },
 ];
+// easter egg: unlocked by triple-clicking the 🌱 or typing "leg"; not in TYPES so it has no button until then
+const LEG = { id: 'leg', name: 'hairy leg', desc: 'Not a lawn. Dense, dark, surprisingly responsive. You know what you did.', h: 22, dens: 1.1, w: 1.3, hue: 25, sat: 35, light: 18, sway: 0.15, soft: 1.2, curl: 1, ground: '#e0ac84' };
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
 let W = 0, H = 0, dpr = 1, blades = [], type = TYPES[0], t = 0;
@@ -50,7 +52,7 @@ function frame() {
   sky.addColorStop(0, '#6fb4e8'); sky.addColorStop(1, '#cfe9f5');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = '#fff8d0'; ctx.beginPath(); ctx.arc(W * 0.82, H * 0.14, 36, 0, 7); ctx.fill();
-  ctx.fillStyle = `hsl(${type.hue},${type.sat}%,${type.light - 14}%)`;
+  ctx.fillStyle = type.ground || `hsl(${type.hue},${type.sat}%,${type.light - 14}%)`;
   ctx.fillRect(0, H * 0.36, W, H);
   const reach = 70;
   for (const b of blades) {
@@ -108,12 +110,29 @@ function setType(tp) {
   document.querySelectorAll('#types button').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === tp.id));
   build();
 }
-for (const tp of TYPES) {
+function addButton(tp) {
   const b = document.createElement('button');
   b.textContent = tp.name; b.dataset.id = tp.id;
   b.addEventListener('click', () => setType(tp));
   $('types').appendChild(b);
 }
+TYPES.forEach(addButton);
+function unlockLeg() {
+  if (!document.querySelector('#types [data-id="leg"]')) addButton(LEG);
+  setType(LEG);
+}
+let leaf = 0, leafT = 0;
+$('logo').addEventListener('click', () => {
+  const now = Date.now();
+  leaf = now - leafT < 600 ? leaf + 1 : 1; leafT = now;
+  if (leaf >= 3) { leaf = 0; unlockLeg(); }
+});
+let typed = '';
+addEventListener('keydown', e => {
+  if (e.key.length !== 1) return;
+  typed = (typed + e.key.toLowerCase()).slice(-3);
+  if (typed === 'leg') unlockLeg();
+});
 
 // ---- bluegrass: Karplus-Strong banjo, G-C-G-D, forward roll in 4/4 ----
 let ac = null, master = null, playing = false, nextT = 0, step = 0, timer = null;
