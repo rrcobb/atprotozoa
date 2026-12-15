@@ -144,6 +144,10 @@ host Workers serve them, behind `fallback`.
   `https://fallback.bisks.net/hosted.json` lists the sites the deployed version
   routes. Explicit routes beat the wildcard, so sites with their own Worker
   never reach it.
+  The 404 page carries a small script that asks GitHub's compare API how far
+  `main` is ahead of the `last-deployed` tag; when it is ahead, the page shows a
+  spinner and a running timer, and reloads itself once the hostname stops
+  answering 404.
 
 The groups exist so a push redeploys one host, not every hosted site, and a bad
 host deploy reaches only its 148 or so sites. New sites go to the smallest

@@ -63,17 +63,105 @@ const HTML = `<!doctype html>
       .rule { border-top: 1px solid var(--ink); margin: 2rem 0 1.25rem; }
       a { color: var(--accent); text-decoration: none; }
       a:hover { text-decoration: underline; }
+      .deploy {
+        border: 1px solid var(--ink); padding: 0.75rem 1rem; margin: 0 0 1.5rem;
+        font-size: 0.85rem; display: flex; gap: 0.75rem; align-items: flex-start;
+      }
+      /* an explicit display beats the UA [hidden] rule, so restate it */
+      .deploy[hidden] { display: none; }
+      .deploy b { color: var(--ink); }
+      .deploy span { color: var(--muted); }
+      .spin {
+        flex: none; width: 1rem; height: 1rem; margin-top: 0.2rem;
+        border: 2px solid var(--faint); border-top-color: var(--accent);
+        border-radius: 50%; animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
     </style>
   </head>
   <body>
     <div class="wrap">
       <h1>nothing here</h1>
       <div class="rule"></div>
+      <div class="deploy" id="deploy" hidden>
+        <div class="spin"></div>
+        <div>
+          <b id="deploy-head">a deploy is on its way</b>
+          <span id="deploy-body"></span>
+        </div>
+      </div>
       <p>There's no site at <span class="host">__HOST__</span>.</p>
       <p>It may have been renamed, retired, or never existed.
          The full list of what's running is on the front page.</p>
       <p><a href="https://bisks.net/">bisks.net &rarr;</a></p>
     </div>
+    <script>
+      // If the repo is ahead of what's deployed, this 404 may just be a site
+      // that hasn't shipped yet. Ask GitHub (public repo, CORS open, no state
+      // on our side) how far main is ahead of the last-deployed tag that
+      // deploy.yml's mark-deployed job moves. Unauthenticated calls are 60/hr
+      // per IP, so the GitHub check runs once a minute; the free same-origin
+      // probe runs every few seconds and reloads when the site starts serving.
+      (function () {
+        var host = location.hostname;
+        var name = host.slice(-10) === ".bisks.net" ? host.slice(0, -10) : "";
+        if (!/^[a-z0-9-]+$/.test(name)) return;
+        var API = "https://api.github.com/repos/rrcobb/atprotozoa/compare/last-deployed...main";
+        var box = document.getElementById("deploy");
+        var head = document.getElementById("deploy-head");
+        var body = document.getElementById("deploy-body");
+        var since = 0, info = "";
+
+        function fmt(ms) {
+          var s = Math.max(0, Math.floor(ms / 1000));
+          var m = Math.floor(s / 60);
+          return m + ":" + (s % 60 < 10 ? "0" : "") + (s % 60);
+        }
+        function paint() {
+          if (!since) return;
+          body.textContent = " " + info + " waiting " + fmt(Date.now() - since) +
+            ". this page reloads itself when it's live.";
+        }
+        function check() {
+          fetch(API, { headers: { accept: "application/vnd.github+json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+              if (!d) return;
+              var commits = d.commits || [];
+              var files = d.files || [];
+              var mine = files.some(function (f) {
+                return f.filename.indexOf("sites/" + name + "/") === 0;
+              });
+              if (d.ahead_by > 0) {
+                var first = commits[0] && commits[0].commit.committer.date;
+                since = first ? Date.parse(first) : since || Date.now();
+                head.textContent = mine ? "this site is in the deploy queue" : "a deploy is on its way";
+                info = d.ahead_by + " commit" + (d.ahead_by === 1 ? "" : "s") +
+                  " in the repo " + (d.ahead_by === 1 ? "isn't" : "aren't") + " deployed yet (usually a minute or two)." +
+                  (mine ? "" : " nothing in them touches " + name + ".");
+                box.hidden = false;
+                paint();
+              } else if (since) {
+                head.textContent = "deployed, waiting on the edge";
+                info = "the repo and cloudflare agree now.";
+                paint();
+              }
+            })
+            .catch(function () {});
+        }
+        function probe() {
+          if (!since) return;
+          fetch(location.href, { cache: "no-store" })
+            .then(function (r) { if (r.status !== 404) location.reload(); })
+            .catch(function () {});
+        }
+        check();
+        setInterval(check, 60000);
+        setInterval(paint, 1000);
+        setInterval(probe, 5000);
+      })();
+    </script>
   </body>
 </html>
 `;
