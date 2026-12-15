@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>postgrep — a firehose filtered by a tiny on-device AI</title>
+<meta name="description" content="Describe a kind of post. Chrome's on-device Prompt API reads the live Bluesky firehose and only shows the ones that match.">
+<meta property="og:title" content="postgrep">
+<meta property="og:description" content="Describe a kind of post. Chrome's on-device Prompt API reads the live Bluesky firehose and only shows the ones that match.">
+<meta property="og:url" content="https://postgrep.bisks.net/">
+<meta name="twitter:card" content="summary">
+<style>
+  :root { color-scheme: light dark; --bg:#fbfaf7; --fg:#1d1c1a; --mute:#6f6b63; --card:#fff; --line:#e3dfd6; --acc:#0a7a5a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141413; --fg:#ecebe6; --mute:#98948a; --card:#1c1c1a; --line:#2e2d2a; --acc:#3ed3a0; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 1.9rem; margin: 0 0 4px; font-family: ui-monospace, monospace; }
+  .sub { color: var(--mute); margin: 0 0 20px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  .row { display:flex; gap:8px; }
+  input[type=text] { flex:1; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; }
+  button { padding:10px 16px; font:inherit; font-weight:600; border:0; border-radius:8px; background:var(--acc); color:#fff; cursor:pointer; }
+  @media (prefers-color-scheme: dark) { button { color:#06231a; } }
+  button:disabled { opacity:.5; cursor:default; }
+  .ex { margin: 8px 0 0; font-size: .85rem; color: var(--mute); }
+  .ex a { color: var(--acc); cursor: pointer; margin-right: 8px; }
+  #status { margin: 16px 0; padding: 10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:.9rem; }
+  #status.bad { border-color:#c0392b; }
+  #status[hidden], #unsupported[hidden], #empty[hidden] { display: none; }
+  #unsupported { margin: 16px 0; padding: 12px; border:1px solid #c0392b; border-radius:8px; }
+  .post { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:10px 0; }
+  .post .who { font-size:.8rem; color:var(--mute); margin-bottom:4px; }
+  .post .who a { color:inherit; }
+  .post .txt { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #empty { color: var(--mute); text-align:center; padding: 24px 0; }
+  footer { margin-top: 40px; color:var(--mute); font-size:.85rem; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>postgrep</h1>
+  <p class="sub">grep the Bluesky firehose with a plain-English description. A small AI model running in <em>your</em> browser reads every new post and keeps only the matches.</p>
+
+  <div id="unsupported" hidden></div>
+
+  <form id="form">
+    <label for="desc">I'm looking for a post that is…</label>
+    <div class="row">
+      <input id="desc" type="text" autocomplete="off" placeholder="a photo caption about a cat" required>
+      <button id="go" type="submit">start</button>
+      <button id="stop" type="button" hidden>stop</button>
+    </div>
+    <p class="ex">try:
+      <a data-ex="complaint about public transit">transit complaint</a>
+      <a data-ex="question about programming">programming question</a>
+      <a data-ex="joke about cats">cat joke</a>
+      <a data-ex="announcement of a new job">new job</a>
+    </p>
+  </form>
+
+  <div id="status" hidden></div>
+  <div id="empty" hidden>listening… matches will appear here.</div>
+  <div id="feed"></div>
+
+  <footer>
+    Needs desktop Chrome with the built-in <a href="https://developer.chrome.com/docs/ai/prompt-api">Prompt API</a> (Gemini Nano, one-time model download). Nothing you type leaves your device; posts come from <a href="https://github.com/bluesky-social/jetstream">Jetstream</a>.
+    · <a id="share" target="_blank" rel="noopener">share on Bluesky</a>
+    · <a href="https://rateyourbuild.bisks.net/site/postgrep">rate this on rateyourbuild →</a>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const JETSTREAM = "wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=app.bsky.feed.post";
+  const $ = (id) => document.getElementById(id);
+  const form = $("form"), desc = $("desc"), go = $("go"), stopBtn = $("stop");
+  const statusEl = $("status"), feed = $("feed"), empty = $("empty"), unsupported = $("unsupported");
+
+  $("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(
+    "grepping the Bluesky firehose with an on-device AI and a plain-English description 🔎 https://postgrep.bisks.net/");
+
+  document.querySelectorAll("[data-ex]").forEach((a) =>
+    a.addEventListener("click", () => { desc.value = a.dataset.ex; desc.focus(); }));
+
+  let ws = null, session = null, running = false, runId = 0;
+  let pending = null;            // newest unchecked post; older ones are dropped (see below)
+  let checked = 0, matched = 0, skipped = 0, busy = false, description = "";
+
+  function setStatus(msg, bad) {
+    statusEl.hidden = !msg;
+    statusEl.textContent = msg || "";
+    statusEl.classList.toggle("bad", !!bad);
+  }
+  function stats() {
+    setStatus(`listening · ${checked} checked · ${matched} matched · ${skipped} skipped while the model was busy`);
+  }
+
+  if (!("LanguageModel" in self)) {
+    unsupported.hidden = false;
+    unsupported.textContent = "This browser has no Prompt API (window.LanguageModel). Open this page in desktop Chrome 138+ — on older versions, enable chrome://flags/#prompt-api-for-gemini-nano.";
+    go.disabled = true;
+  }
+
+  async function startSession(runToken) {
+    const opts = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
+    let avail;
+    try { avail = await LanguageModel.availability(opts); }
+    catch { avail = await LanguageModel.availability(); }
+    if (avail === "unavailable") throw new Error("the on-device model isn't available on this device (see hardware requirements on the Prompt API docs).");
+    setStatus(avail === "available" ? "starting the model…" : "downloading the on-device model — this can take a few minutes the first time…");
+    const create = (o) => LanguageModel.create({
+      ...o,
+      monitor(m) { m.addEventListener("downloadprogress", (e) => { if (runToken === runId) setStatus(`downloading model… ${Math.round(e.loaded * 100)}%`); }); },
+    });
+    try { return await create(opts); } catch { return await create({}); }
+  }
+
+  function connect(runToken) {
+    ws = new WebSocket(JETSTREAM);
+    ws.onmessage = (ev) => {
+      if (runToken !== runId) return;
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.kind !== "commit" || m.commit?.operation !== "create") return;
+      const text = (m.commit.record?.text || "").trim();
+      if (text.length < 15) return;
+      // The model handles roughly one post at a time, far slower than the firehose.
+      // So it always works on the newest post; whatever arrived while it was busy is dropped.
+      if (pending) skipped++;
+      pending = { did: m.did, rkey: m.commit.rkey, text };
+      pump(runToken);
+    };
+    ws.onclose = () => { if (running && runToken === runId) setTimeout(() => running && runToken === runId && connect(runToken), 1500); };
+  }
+
+  async function pump(runToken) {
+    if (busy || !pending || !session) return;
+    busy = true;
+    while (pending && runToken === runId) {
+      const post = pending; pending = null;
+      let clone;
+      try {
+        clone = await session.clone();
+        const reply = await clone.prompt(`yes or no, is this post ${JSON.stringify(post.text)} a ${description}?`);
+        checked++;
+        if (/^\W*yes\b/i.test(reply)) { matched++; show(post); }
+      } catch (e) {
+        if (runToken !== runId) break;
+        console.warn("prompt failed", e);
+      } finally { try { clone && clone.destroy(); } catch {} }
+      if (runToken === runId) stats();
+    }
+    busy = false;
+  }
+
+  async function show(post) {
+    empty.hidden = true;
+    const card = document.createElement("div");
+    card.className = "post";
+    const who = document.createElement("div");
+    who.className = "who";
+    const link = document.createElement("a");
+    link.href = `https://bsky.app/profile/${post.did}/post/${post.rkey}`;
+    link.target = "_blank"; link.rel = "noopener";
+    link.textContent = post.did;
+    who.append(link);
+    const txt = document.createElement("div");
+    txt.className = "txt"; txt.textContent = post.text;
+    card.append(who, txt);
+    feed.prepend(card);
+    try {
+      const r = await fetch("https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=" + encodeURIComponent(post.did));
+      if (r.ok) { const p = await r.json(); link.textContent = "@" + p.handle; }
+    } catch {}
+  }
+
+  function stop() {
+    running = false; runId++; pending = null;
+    try { ws && ws.close(); } catch {}
+    try { session && session.destroy(); } catch {}
+    ws = null; session = null; busy = false;
+    go.hidden = false; stopBtn.hidden = true; desc.disabled = false;
+  }
+  stopBtn.addEventListener("click", () => { stop(); setStatus(`stopped · ${checked} checked · ${matched} matched`); });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    description = desc.value.trim().replace(/^(a|an)\s+/i, "");
+    if (!description || !("LanguageModel" in self)) return;
+    stop();
+    checked = matched = skipped = 0;
+    feed.textContent = "";
+    running = true;
+    const token = ++runId;
+    go.hidden = true; stopBtn.hidden = false; desc.disabled = true;
+    try {
+      session = await startSession(token);   // runs inside the submit click, so user activation is present
+      if (token !== runId) { session.destroy(); return; }
+      empty.hidden = false;
+      stats();
+      connect(token);
+    } catch (err) {
+      stop();
+      setStatus("couldn't start: " + (err && err.message || err), true);
+    }
+  });
+})();
+</script>
+</body>
+</html>
