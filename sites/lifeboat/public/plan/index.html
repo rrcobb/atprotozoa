@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>lifeboat — the plan — bisks.net</title>
+    <meta name="description" content="Working plan for lifeboat, the Bluesky account backup page: expectations, scoring, MVP cards, what 'things you interacted with' can and can't be saved, and the references behind it." />
+    <meta property="og:title" content="lifeboat — the plan" />
+    <meta property="og:description" content="Backup/export for a Bluesky account: what people expect, what makes the cut, what's built, what's next." />
+    <meta property="og:url" content="https://lifeboat.bisks.net/plan/" />
+    <meta property="og:image" content="https://lifeboat.bisks.net/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="../style.css" />
+    <style>
+      .doc h1 { font-size:22px; margin:6px 0 4px; }
+      .doc h3 { font-size:13px; margin:16px 0 6px; color:var(--acc); }
+      .doc ul, .doc ol { margin:0 0 12px; padding-left:20px; font-size:14px; line-height:1.65; color:#cfe3ea; }
+      .doc code { background:#0b141a; padding:1px 5px; border-radius:4px; font-size:12px; }
+      .doc table { width:100%; border-collapse:collapse; font-size:12px; margin:0 0 12px; }
+      .doc th, .doc td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+      .doc th { color:var(--dim); font-weight:400; text-transform:uppercase; letter-spacing:.05em; font-size:11px; }
+      .scroll { overflow-x:auto; }
+      .yes { color:var(--ok); } .no { color:var(--bad); } .mid { color:var(--acc); }
+      .toc { font-size:12px; line-height:2; }
+      .toc a { margin-right:12px; white-space:nowrap; }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="doc">
+      <header class="topbar">
+        <span class="brand">lifeboat / plan</span>
+        <span class="brand-sub">a working document · <a href="../">← back to the tool</a></span>
+      </header>
+
+      <section class="card">
+        <h1>Account backup for Bluesky: the plan</h1>
+        <p>Captured from the thread with <b>@kaidav.is</b>: strategy first, then scoring, MVP, wishlist, plan of action, and one clarification (saving what your account interacted with). Steps 1–2 are live at <a href="../">lifeboat.bisks.net</a>; everything below that isn't marked <span class="yes">built</span> is proposed, not promised.</p>
+        <p class="toc">
+          <a href="#expect">1 expectations</a><a href="#beyond">2 what atproto adds</a><a href="#score">3 scoring</a><a href="#mvp">4 MVP cards</a><a href="#interact">5 interactions</a><a href="#wish">6 wishlist</a><a href="#confidence">7 confidence</a><a href="#plan">8 plan of action</a><a href="#refs">9 references</a><a href="#open">10 open questions</a>
+        </p>
+      </section>
+
+      <section class="card" id="expect">
+        <h2>1 · What people expect from "export my account"</h2>
+        <div class="scroll"><table>
+          <tr><th>Service</th><th>What it gives you</th><th>The expectation it sets</th></tr>
+          <tr><td>Google Takeout</td><td>Pick products, format, one archive; split sizes; scheduled export every 2 months for a year; deliver to Drive/Dropbox/OneDrive/Box.</td><td>Choose what's in it; deliver somewhere; repeat automatically.</td></tr>
+          <tr><td>X / Twitter</td><td>"Download an archive" after re-auth; ready in 24h+ by email; browsable <code>Your archive.html</code> plus JSON.</td><td>A local, browsable copy, not just raw files.</td></tr>
+          <tr><td>Facebook / Instagram</td><td>Download Your Information: date range, HTML or JSON, media quality, notification when ready.</td><td>Date range, format choice, media quality.</td></tr>
+          <tr><td>Microsoft</td><td>Privacy dashboard export per category; request-based, delivered as a download link.</td><td>Per-category requests.</td></tr>
+          <tr><td>Mastodon</td><td>Archive of posts + media, plus CSVs of follows, blocks, mutes, lists, bookmarks. Importable on a new server.</td><td>Portability: the file can be loaded somewhere else.</td></tr>
+        </table></div>
+        <h3>The common denominator</h3>
+        <ul>
+          <li>Everything in one place, with a clear "what's inside".</li>
+          <li>A readable copy (not only machine formats) plus a machine-readable one.</li>
+          <li>Media included.</li>
+          <li>Progress and a "done" signal; no silent failures.</li>
+          <li>A way to repeat it (schedule or reminder).</li>
+          <li>Trust: where the data goes, and proof it's complete.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="beyond">
+        <h2>2 · What atproto lets us do beyond that</h2>
+        <ul>
+          <li><b>No request queue.</b> Your repo is public and signed; <code>com.atproto.sync.getRepo</code> returns it immediately as a CAR file. The "wait 24 hours for an email" step doesn't exist.</li>
+          <li><b>No login for public data.</b> The browser talks straight to your PDS. Nothing passes through our servers.</li>
+          <li><b>Verifiable.</b> The repo is a Merkle tree under a signed commit; a copy can be re-parsed and checked against the live account's record counts. Other platforms can't offer "prove it's complete".</li>
+          <li><b>Portable by design.</b> A CAR file plus blobs is exactly what another PDS imports (<code>com.atproto.repo.importRepo</code>), so a backup is a migration kit.</li>
+          <li><b>Other people's backups.</b> Public repos can be fetched for any account, so backing up a friend's public posts is technically identical.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="score">
+        <h2>3 · What makes the cut</h2>
+        <p>Effort 1–3 (<b>3 = low effort</b>), impact 1–3 (3 = high). Score = e × i; the bar is <b>4–9</b> (a "double" or better). Points are Fibonacci story points.</p>
+        <div class="scroll"><table>
+          <tr><th>Feature</th><th>E</th><th>I</th><th>E×I</th><th>Pts</th><th>Cut?</th><th>Status</th></tr>
+          <tr><td>One-click full repo download (.car)</td><td>3</td><td>3</td><td>9</td><td>3</td><td class="yes">yes</td><td class="yes">built</td></tr>
+          <tr><td>Media/blobs download (zip)</td><td>2</td><td>3</td><td>6</td><td>5</td><td class="yes">yes</td><td class="yes">built</td></tr>
+          <tr><td>Completeness check against live account</td><td>2</td><td>3</td><td>6</td><td>5</td><td class="yes">yes</td><td class="yes">built</td></tr>
+          <tr><td>Readable copies (JSON / CSV of posts, follows, likes)</td><td>3</td><td>2</td><td>6</td><td>3</td><td class="yes">yes</td><td class="yes">built</td></tr>
+          <tr><td>Recurring reminder (calendar)</td><td>3</td><td>2</td><td>6</td><td>2</td><td class="yes">yes</td><td class="yes">built</td></tr>
+          <tr><td>Browsable offline viewer (X-archive style)</td><td>1</td><td>3</td><td>3</td><td>13</td><td class="no">split</td><td>cards below</td></tr>
+          <tr><td>Resolve liked / quoted / replied-to content (snapshots)</td><td>2</td><td>2</td><td>4</td><td>5</td><td class="yes">yes</td><td>next</td></tr>
+          <tr><td>Backup any public account</td><td>3</td><td>2</td><td>6</td><td>2</td><td class="yes">yes, with guardrails</td><td>proposed</td></tr>
+          <tr><td>Incoming interactions (who liked/replied/quoted you)</td><td>2</td><td>2</td><td>4</td><td>5</td><td class="yes">yes</td><td>proposed</td></tr>
+          <tr><td>Restore / import to a new PDS</td><td>1</td><td>3</td><td>3</td><td>13</td><td class="no">no</td><td>link out to migration tools</td></tr>
+          <tr><td>Scheduled backups pushed somewhere</td><td>1</td><td>3</td><td>3</td><td>13</td><td class="no">not as-is</td><td>see §6</td></tr>
+          <tr><td>Private data: DMs, mutes, preferences</td><td>1</td><td>2</td><td>2</td><td>8</td><td class="no">no</td><td>needs OAuth; out of scope</td></tr>
+        </table></div>
+      </section>
+
+      <section class="card" id="mvp">
+        <h2>4 · The MVP, as cards</h2>
+        <p>The MVP is the score-6+ block. Anything over 5 points is split.</p>
+        <h3>Built</h3>
+        <ol>
+          <li><b>Download repo</b> (3): handle → DID → PDS → <code>getRepo</code> → save <code>.car</code>.</li>
+          <li><b>Completeness checklist</b> (5): re-parse the CAR, count records per collection, compare with the live account's counts, show plain-English pass/fail.</li>
+          <li><b>Media</b> (5): list blobs from the CAR, fetch via <code>com.atproto.sync.getBlob</code>, zip in browser.</li>
+          <li><b>Readable copies</b> (3): JSON/CSV exports.</li>
+          <li><b>Reminder</b> (2): monthly calendar event.</li>
+        </ol>
+        <h3>Next: the viewer (13 pts, split)</h3>
+        <ol>
+          <li>Local post list: render posts from the CAR in the page, newest first (3).</li>
+          <li>Search and filter by date, type, has-media (3).</li>
+          <li>Media thumbnails from the zip (3).</li>
+          <li>Single-file offline HTML export (<code>index.html</code> + data) that opens with no network (5).</li>
+        </ol>
+        <h3>Delight</h3>
+        <ul>
+          <li>A "what's in your boat" summary up front: N posts, N likes, N photos, N MB, first post date.</li>
+          <li>Progress by phase (finding server → downloading → checking → media), with real byte counts.</li>
+          <li>A final receipt: counts, date, repo <code>rev</code>, SHA-256 of the file. Keep it with the backup.</li>
+          <li>Handles that work with a pasted <code>@</code>; recoverable errors that say which server failed.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="interact">
+        <h2>5 · Saving what your account interacted with</h2>
+        <p>The clarification question. The honest answer is that your repo stores the <i>act</i>, not the <i>thing</i>.</p>
+        <div class="scroll"><table>
+          <tr><th>Interaction</th><th>What's in your repo</th><th>What's missing</th></tr>
+          <tr><td>Likes, reposts</td><td><code>app.bsky.feed.like</code> / <code>repost</code>: a strong ref (AT-URI + CID) to the subject.</td><td>The post text, author, and media live in someone else's repo.</td></tr>
+          <tr><td>Quotes, replies</td><td>Your own post, with the embed/parent ref.</td><td>The quoted/parent post's content.</td></tr>
+          <tr><td>Follows, blocks, lists</td><td>DIDs and list items.</td><td>Handles and display names at the time.</td></tr>
+          <tr><td>Bookmarks, mutes, saved feeds</td><td>Mostly private preference state, not in the public repo.</td><td>Needs an authenticated call.</td></tr>
+        </table></div>
+        <h3>How to fill the gap (proposed, public data only)</h3>
+        <ul>
+          <li><b>Snapshot liked/quoted/replied-to posts.</b> Batch the refs through <code>app.bsky.feed.getPosts</code> (25 per call, AppView), or <code>getRecord</code> against each author's PDS. Store text, author handle, timestamp and image blob refs next to the CAR as <code>interactions.json</code>. Page through <i>all</i> likes; no first-N cut-off.</li>
+          <li><b>Deleted or blocked targets</b> come back missing. Record them as "gone" with the original URI/CID rather than dropping them: that is itself useful.</li>
+          <li><b>Resolve DIDs to handles</b> for follows/blocks as of backup day, labeled with the date.</li>
+          <li><b>Incoming interactions</b> (who liked, quoted, replied to you) live in <i>their</i> repos. The Constellation backlink index (microcosm) answers "what links to this URI" without crawling; the repo has a drop-in <code>microcosm.js</code> for it. Counts and lists, 1000 per page.</li>
+          <li><b>Not possible from a public backup:</b> DMs (chat service, authenticated), mutes, preferences, notification history. These need OAuth with narrow scopes and are a separate decision.</li>
+        </ul>
+        <p class="fine">Copies of other people's posts are a privacy question as well as a technical one. The proposal is to keep them in the user's own file only, never uploaded anywhere, and to say so on the page.</p>
+      </section>
+
+      <section class="card" id="wish">
+        <h2>6 · The wishlist</h2>
+        <h3>Back up another account</h3>
+        <ul>
+          <li>Public repos are already public, so fetching one is no more exposure than opening their profile. The risk is <b>using it to mass-copy someone who doesn't want it</b>, or as a harassment archive.</li>
+          <li>Guardrails if built: public data only; honor <code>!no-unauthenticated</code> self-labels and refuse those accounts; no bulk or list mode (one account at a time); client-side only, so no shared store of copies; a visible note that the account owner can't see it was done.</li>
+          <li>Verdict: acceptable with those guardrails; ranked after the viewer.</li>
+        </ul>
+        <h3>Scheduled backups</h3>
+        <div class="scroll"><table>
+          <tr><th>Option</th><th>Works?</th><th>Notes</th></tr>
+          <tr><td>Calendar reminder (built)</td><td class="yes">yes</td><td>Zero infrastructure, zero trust required.</td></tr>
+          <tr><td>Open-tab auto-backup (browser)</td><td class="mid">partly</td><td>The page runs a backup when opened if the last one is older than N days, and stores to the File System Access API folder the user picked.</td></tr>
+          <tr><td>Email the backup</td><td class="no">no</td><td>Needs server-side compute and mail, and CARs run to hundreds of MB. Against this repo's frontend-first rule.</td></tr>
+          <tr><td>Push to a second PDS</td><td class="mid">later</td><td>Needs OAuth with write scopes on the target and a worker that runs unattended. An automated mirror is the right shape of this, built as a separate tool.</td></tr>
+          <tr><td>GitHub Action / cron on the user's machine</td><td class="yes">yes</td><td>Ship a 20-line script and a workflow file users run themselves; it's the honest "scheduled" path with no hosting from us.</td></tr>
+        </table></div>
+      </section>
+
+      <section class="card" id="confidence">
+        <h2>7 · Feeling confident in the backup</h2>
+        <ul>
+          <li><b>Checklist, in plain English</b> (built): "posts: 4,812 in file, 4,812 on your account ✓".</li>
+          <li><b>Receipt</b>: date, <code>rev</code>, file size, SHA-256; copy-paste into notes.</li>
+          <li><b>Re-verify later</b>: drop an old <code>.car</code> back onto the page and re-run the checks without downloading again.</li>
+          <li><b>Signature check</b>: verify the commit signature against the DID document's signing key, so "this came from your PDS" is checked rather than assumed.</li>
+          <li><b>Spot-check</b>: show 5 random posts from the file.</li>
+          <li><b>Restore rehearsal</b>: link to migration tooling and say plainly that restoring is a separate step.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="plan">
+        <h2>8 · Plan of action</h2>
+        <ol>
+          <li><span class="yes">done</span> One-click <code>.car</code> download, in-browser, no login.</li>
+          <li><span class="yes">done</span> Verification checklist; media zip; CSV/JSON; calendar reminder.</li>
+          <li><b>Next:</b> receipt with SHA-256 and re-verify-from-file.</li>
+          <li><b>Next:</b> <code>interactions.json</code> (§5): snapshot everything liked/quoted/replied-to, handle "gone" targets.</li>
+          <li>Viewer cards (§4), ending in the single-file offline HTML.</li>
+          <li>Backup-another-account with the §6 guardrails.</li>
+          <li>Incoming interactions via Constellation.</li>
+          <li>Auto-backup-on-open with a chosen folder; the self-run script/workflow for real schedules.</li>
+        </ol>
+        <p class="fine">Each item is a small commit that leaves the page working.</p>
+      </section>
+
+      <section class="card" id="refs">
+        <h2>9 · References</h2>
+        <ul>
+          <li>atproto repository spec: <a href="https://atproto.com/specs/repository">atproto.com/specs/repository</a></li>
+          <li>Sync endpoints (<code>getRepo</code>, <code>getBlob</code>, <code>listBlobs</code>): <a href="https://atproto.com/specs/sync">atproto.com/specs/sync</a></li>
+          <li>Account migration: <a href="https://atproto.com/guides/account-migration">atproto.com/guides/account-migration</a></li>
+          <li><code>app.bsky.feed.getPosts</code> lexicon: <a href="https://docs.bsky.app/docs/api/app-bsky-feed-get-posts">docs.bsky.app</a></li>
+          <li>Constellation (backlinks): <a href="https://constellation.microcosm.blue">constellation.microcosm.blue</a></li>
+          <li>Google Takeout: <a href="https://takeout.google.com">takeout.google.com</a> · X archive: Settings → Your account → Download an archive · Meta: Accounts Center → Your information and permissions → Download your information</li>
+          <li>In this repo: <code>sites/lifeboat</code>, <code>sites/backscroll/public/lib/car.js</code> (CAR/MST parser)</li>
+        </ul>
+        <p class="fine">External URLs and menu paths are from memory and weren't re-checked when this was written. Verify before relying on them.</p>
+      </section>
+
+      <section class="card" id="open">
+        <h2>10 · Open questions</h2>
+        <ul>
+          <li>Should interaction snapshots be on by default, or opt-in because they copy other people's posts?</li>
+          <li>Is "any account" in or out for v1?</li>
+          <li>Is a single-file offline viewer the right finish, or is a zip of JSON + CSV enough?</li>
+        </ul>
+      </section>
+
+      <footer class="fine" style="padding:0 2px 30px">
+        <a href="https://rateyourbuild.bisks.net/site/lifeboat">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+  </body>
+</html>
