@@ -24,3 +24,27 @@ test("swapping onsets of a pair", () => {
   const h = findSpoonerisms(dict, "a crushing blow", common, rank);
   assert.ok(Array.isArray(h));
 });
+
+import { letterSwap, makeChoices, bigrams } from "../public/spooner.js";
+
+test("letterSwap swaps leading consonants by spelling", () => {
+  assert.equal(letterSwap("hazel", "nut"), "nazel hut");
+  assert.equal(letterSwap("apple", "nut"), null);
+});
+
+test("makeChoices: four distinct choices including the answer", () => {
+  const hit = { kind: "compound", from: "hazelnut", parts: ["hazel", "nut"], to: "nasal hut" };
+  for (const pool of [[], ["dot hog", "nasal hut"]]) {
+    const c = makeChoices(hit, pool, () => 0.3);
+    assert.equal(c.length, 4);
+    assert.equal(new Set(c).size, 4);
+    assert.ok(c.includes("nasal hut"));
+  }
+});
+
+test("bigrams: adjacency only within a run of words", () => {
+  const b = bigrams("I saw a nasal hut. nice #tag now http://x.y/z ok");
+  assert.ok(b.has("nasal hut"));
+  assert.ok(!b.has("hut nice"));
+  assert.ok(!b.has("nice now"));
+});

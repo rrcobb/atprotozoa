@@ -90,14 +90,58 @@ export function findSpoonerisms(dict, text, common, rank) {
     for (const [a, b] of splitCompound(dict, t.w)) {
       if (!common(a) || !common(b)) continue;
       const r = spoonerize(dict, a, b, common, rank);
-      if (r) { hits.push({ kind: "compound", from: t.w, to: r.join(" "), start: t.start, end: t.end }); break; }
+      if (r) { hits.push({ kind: "compound", from: t.w, parts: [a, b], to: r.join(" "), start: t.start, end: t.end }); break; }
     }
     // neighbouring words, separated only by blanks
     const n = toks[i + 1];
     if (n && /^[ \t]+$/.test(clean.slice(t.end, n.start)) && t.w.length >= 3 && n.w.length >= 3 && common(t.w) && common(n.w)) {
       const r = spoonerize(dict, t.w, n.w, common, rank);
-      if (r) hits.push({ kind: "pair", from: t.w + " " + n.w, to: r.join(" "), start: t.start, end: n.end });
+      if (r) hits.push({ kind: "pair", from: t.w + " " + n.w, parts: [t.w, n.w], to: r.join(" "), start: t.start, end: n.end });
     }
   }
   return hits;
+}
+
+// Swap the leading consonant letters of two words by spelling alone:
+// hazel nut -> nazel hut. A plausible-looking wrong answer for the quiz.
+export function letterSwap(a, b) {
+  const on = (w) => /^[^aeiouy]*/.exec(w)[0];
+  const oa = on(a), ob = on(b);
+  if (!oa || !ob || oa === ob || oa.length === a.length || ob.length === b.length) return null;
+  return ob + a.slice(oa.length) + " " + oa + b.slice(ob.length);
+}
+
+// Four shuffled answers for the quiz: the real spoonerism plus three decoys
+// (spelling-only swap, other hits' answers from `pool`, the unswapped words,
+// the answer reversed). `rng` is injectable for tests.
+export function makeChoices(hit, pool, rng = Math.random) {
+  const [a, b] = hit.parts;
+  const [x, y] = hit.to.split(" ");
+  const others = pool.filter((p) => p !== hit.to);
+  const pick = others.length ? [others[Math.floor(rng() * others.length)]] : [];
+  const cands = [letterSwap(a, b), ...pick, a + " " + b, y + " " + x, ...others];
+  const decoys = [];
+  for (const c of cands) {
+    if (c && c !== hit.to && !decoys.includes(c)) decoys.push(c);
+    if (decoys.length === 3) break;
+  }
+  const all = [hit.to, ...decoys];
+  for (let i = all.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [all[i], all[j]] = [all[j], all[i]];
+  }
+  return all;
+}
+
+// Lowercased adjacent word pairs ("nasal hut") in a post, for spotting a
+// spoonerism's answer turning up in somebody else's words. Links, mentions and
+// hashtags break adjacency; so does any punctuation other than blanks.
+export function bigrams(text) {
+  const clean = text.replace(/https?:\/\/\S+|[@#][\w.-]+/g, "\n");
+  const out = new Set();
+  for (const seg of clean.toLowerCase().split(/[^a-z' \t]+/)) {
+    const w = seg.split(/[ \t]+/).filter(Boolean);
+    for (let i = 0; i + 1 < w.length; i++) out.add(w[i] + " " + w[i + 1]);
+  }
+  return out;
 }
