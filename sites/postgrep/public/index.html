@@ -23,6 +23,8 @@
   button { padding:10px 16px; font:inherit; font-weight:600; border:0; border-radius:8px; background:var(--acc); color:#fff; cursor:pointer; }
   @media (prefers-color-scheme: dark) { button { color:#06231a; } }
   button:disabled { opacity:.5; cursor:default; }
+  .l2 { margin-top:14px; font-weight:600; } .l2 small { font-weight:400; color:var(--mute); }
+  #filter { width:100%; }
   .ex { margin: 8px 0 0; font-size: .85rem; color: var(--mute); }
   .ex a { color: var(--acc); cursor: pointer; margin-right: 8px; }
   #status { margin: 16px 0; padding: 10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:.9rem; }
@@ -52,6 +54,8 @@
       <button id="go" type="submit">start</button>
       <button id="stop" type="button" hidden>stop</button>
     </div>
+    <label for="filter" class="l2">…and only ask the AI about posts containing <small>(optional; comma-separated = any of)</small></label>
+    <input id="filter" type="text" autocomplete="off" placeholder="cat, kitten">
     <p class="ex">try:
       <a data-ex="complaint about public transit">transit complaint</a>
       <a data-ex="question about programming">programming question</a>
@@ -75,7 +79,7 @@
 (() => {
   const JETSTREAM = "wss://jetstream2.us-east.bsky.network/subscribe?wantedCollections=app.bsky.feed.post";
   const $ = (id) => document.getElementById(id);
-  const form = $("form"), desc = $("desc"), go = $("go"), stopBtn = $("stop");
+  const form = $("form"), desc = $("desc"), filterIn = $("filter"), go = $("go"), stopBtn = $("stop");
   const statusEl = $("status"), feed = $("feed"), empty = $("empty"), unsupported = $("unsupported");
 
   $("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(
@@ -86,7 +90,7 @@
 
   let ws = null, session = null, running = false, runId = 0;
   let pending = null;            // newest unchecked post; older ones are dropped (see below)
-  let checked = 0, matched = 0, skipped = 0, busy = false, description = "";
+  let checked = 0, matched = 0, skipped = 0, seen = 0, busy = false, description = "", terms = [];
 
   function setStatus(msg, bad) {
     statusEl.hidden = !msg;
@@ -94,7 +98,7 @@
     statusEl.classList.toggle("bad", !!bad);
   }
   function stats() {
-    setStatus(`listening · ${checked} checked · ${matched} matched · ${skipped} skipped while the model was busy`);
+    setStatus(`listening · ${seen} posts seen · ${checked} checked · ${matched} matched · ${skipped} skipped while the model was busy`);
   }
 
   if (!("LanguageModel" in self)) {
@@ -125,6 +129,13 @@
       if (m.kind !== "commit" || m.commit?.operation !== "create") return;
       const text = (m.commit.record?.text || "").trim();
       if (text.length < 15) return;
+      seen++;
+      // Cheap pre-filter: the model is far slower than the firehose, so only posts
+      // containing a filter term (case-insensitive) are worth its time.
+      if (terms.length) {
+        const lower = text.toLowerCase();
+        if (!terms.some((t) => lower.includes(t))) { if (seen % 50 === 0) stats(); return; }
+      }
       // The model handles roughly one post at a time, far slower than the firehose.
       // So it always works on the newest post; whatever arrived while it was busy is dropped.
       if (pending) skipped++;
@@ -180,7 +191,7 @@
     try { ws && ws.close(); } catch {}
     try { session && session.destroy(); } catch {}
     ws = null; session = null; busy = false;
-    go.hidden = false; stopBtn.hidden = true; desc.disabled = false;
+    go.hidden = false; stopBtn.hidden = true; desc.disabled = false; filterIn.disabled = false;
   }
   stopBtn.addEventListener("click", () => { stop(); setStatus(`stopped · ${checked} checked · ${matched} matched`); });
 
@@ -189,11 +200,12 @@
     description = desc.value.trim().replace(/^(a|an)\s+/i, "");
     if (!description || !("LanguageModel" in self)) return;
     stop();
-    checked = matched = skipped = 0;
+    checked = matched = skipped = seen = 0;
+    terms = filterIn.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
     feed.textContent = "";
     running = true;
     const token = ++runId;
-    go.hidden = true; stopBtn.hidden = false; desc.disabled = true;
+    go.hidden = true; stopBtn.hidden = false; desc.disabled = true; filterIn.disabled = true;
     try {
       session = await startSession(token);   // runs inside the submit click, so user activation is present
       if (token !== runId) { session.destroy(); return; }
