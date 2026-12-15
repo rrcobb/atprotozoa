@@ -12,6 +12,7 @@ const LEG = { id: 'leg', name: 'hairy leg', desc: 'Not a lawn. Dense, dark, surp
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
 let W = 0, H = 0, dpr = 1, blades = [], type = TYPES[0], t = 0;
+let koosh = false;
 let touches = 0, hand = { x: -999, y: -999, vx: 0, vy: 0, down: false, on: false };
 const $ = id => document.getElementById(id);
 
@@ -66,16 +67,25 @@ function frame() {
         target = (Math.sign(dx) || 1) * f * (1.1 + Math.min(1, Math.abs(hand.vx) / 20)) * type.soft * (hand.down ? 1.4 : 1);
       }
     }
-    b.bv += (target - b.bend) * 0.12; b.bv *= 0.82; b.bend += b.bv;
-    const wind = Math.sin(t * 1.3 * type.sway + b.x * 0.01 + b.phase * 0.2) * 0.18 * type.sway;
+    if (koosh) target *= 1.5;
+    // koosh strands are rubbery: softer spring, much less damping, so they keep wobbling after the hand leaves
+    b.bv += (target - b.bend) * (koosh ? 0.07 : 0.12); b.bv *= koosh ? 0.94 : 0.82; b.bend += b.bv;
+    const wind = Math.sin(t * 1.3 * (koosh ? 1.6 : type.sway) + b.x * 0.01 + b.phase * 0.2) * 0.18 * type.sway;
     const ang = b.lean + wind + b.bend;
     const tx = b.x + Math.sin(ang) * b.h, ty = b.y - Math.cos(ang) * b.h;
     const cx = b.x + Math.sin(ang * 0.4) * b.h * 0.5 + (type.curl ? Math.sin(b.phase) * 8 * b.scale : 0), cy = b.y - b.h * 0.55;
-    ctx.strokeStyle = `hsl(${type.hue + (b.phase % 1) * 14},${type.sat}%,${b.l}%)`;
-    ctx.lineWidth = b.w; ctx.lineCap = 'round';
+    if (koosh) {
+      const hue = (b.x * 0.35 + b.phase * 40 + t * 20) % 360;
+      ctx.strokeStyle = `hsl(${hue},85%,${50 + (b.l % 10)}%)`;
+      ctx.lineWidth = Math.max(1.2, b.w * 0.6);
+    } else {
+      ctx.strokeStyle = `hsl(${type.hue + (b.phase % 1) * 14},${type.sat}%,${b.l}%)`;
+      ctx.lineWidth = b.w;
+    } ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.quadraticCurveTo(cx, cy, tx, ty); ctx.stroke();
-    if (type.plume) { ctx.fillStyle = '#f1e6c4'; ctx.beginPath(); ctx.ellipse(tx, ty, b.w * 1.4, b.h * 0.18, ang, 0, 7); ctx.fill(); }
-    if (b.flower) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(tx, ty, 3.5 * b.scale + 1, 0, 7); ctx.fill(); }
+    if (koosh) { ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(tx, ty, b.w * 0.5 + 1, 0, 7); ctx.fill(); }
+    if (type.plume && !koosh) { ctx.fillStyle = '#f1e6c4'; ctx.beginPath(); ctx.ellipse(tx, ty, b.w * 1.4, b.h * 0.18, ang, 0, 7); ctx.fill(); }
+    if (b.flower && !koosh) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(tx, ty, 3.5 * b.scale + 1, 0, 7); ctx.fill(); }
   }
   if (hand.on) { // a hand-ish blob hovering above the lawn
     ctx.fillStyle = hand.down ? '#f2c9a0cc' : '#f2c9a088';
@@ -134,6 +144,14 @@ addEventListener('keydown', e => {
   if (typed === 'leg') unlockLeg();
 });
 
+function setKoosh(on) {
+  koosh = on;
+  $('koosh').setAttribute('aria-pressed', on);
+  $('koosh').textContent = on ? '🌈 koosh mode: on' : '🌈 koosh mode: off';
+  $('logo').textContent = on ? '🌈' : '🌱';
+}
+$('koosh').addEventListener('click', () => setKoosh(!koosh));
+
 // ---- bluegrass: Karplus-Strong banjo, G-C-G-D, forward roll in 4/4 ----
 let ac = null, master = null, playing = false, nextT = 0, step = 0, timer = null;
 const bpm = 132, eighth = 60 / bpm / 2;
@@ -187,7 +205,7 @@ function setMusic(on) {
 }
 $('music').addEventListener('click', () => setMusic(!playing));
 $('share').addEventListener('click', () => {
-  const text = `I touched ${Math.floor(touches)} grass on the ${type.name} lawn. rank: ${$('rank').textContent}.`;
+  const text = koosh ? `I touched ${Math.floor(touches)} koosh on the ${type.name} lawn. rank: ${$('rank').textContent}.` : `I touched ${Math.floor(touches)} grass on the ${type.name} lawn. rank: ${$('rank').textContent}.`;
   const url = 'https://touchgrass.bisks.net/';
   if (navigator.share) navigator.share({ text, url }).catch(() => {});
   else window.open('https://bsky.app/intent/compose?text=' + encodeURIComponent(text + ' ' + url), '_blank');
