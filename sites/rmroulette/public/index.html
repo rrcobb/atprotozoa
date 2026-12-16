@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rmroulette — timeout 30 rm -rf $randompath</title>
+    <meta name="description" content="A roulette game: each shot is `timeout 30 rm -rf` on a random path. How many can you survive? Play on a simulated machine, or live against decoy records in your own PDS." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="rmroulette — timeout 30 rm -rf $randompath" />
+    <meta property="og:description" content="How many shots of rm -rf roulette can you survive? Fake mode or live mode on your own PDS." />
+    <meta property="og:url" content="https://rmroulette.bisks.net/" />
+    <meta property="og:image" content="https://rmroulette.bisks.net/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="rmroulette — timeout 30 rm -rf $randompath" />
+    <meta name="twitter:description" content="How many shots of rm -rf roulette can you survive? Fake mode or live mode on your own PDS." />
+    <meta name="twitter:image" content="https://rmroulette.bisks.net/og.png" />
+    <style>
+      :root { --bg:#0b0f0b; --panel:#111812; --ink:#d7ecd7; --muted:#7f9a7f; --faint:#233023;
+        --accent:#ff5a4a; --good:#7fe08a; --warn:#f0c14b;
+        --mono: ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace; }
+      * { box-sizing:border-box; }
+      html,body { margin:0; }
+      body { background:var(--bg); color:var(--ink); font-family:var(--mono); font-size:15px; line-height:1.5; min-height:100vh; }
+      .wrap { max-width:760px; margin:0 auto; padding:2rem 1rem 4rem; }
+      a { color:var(--good); text-decoration:none; }
+      a:hover { text-decoration:underline; }
+      .linklike { cursor:pointer; text-decoration:underline; }
+      h1 { font-size:1.8rem; margin:0.8rem 0 0.2rem; letter-spacing:-0.02em; }
+      h1 .cmd { color:var(--accent); }
+      .sub { color:var(--muted); margin:0 0 1.2rem; }
+      .auth-bar { color:var(--muted); font-size:0.85rem; margin-bottom:0.8rem; }
+      input { background:var(--panel); color:var(--ink); border:1px solid var(--faint); border-radius:6px; padding:0.35rem 0.5rem; font:inherit; font-size:0.85rem; }
+      .btn { background:var(--accent); color:#190503; border:0; border-radius:6px; padding:0.55rem 1rem; font:inherit; font-weight:700; cursor:pointer; }
+      .btn.ghost { background:transparent; color:var(--ink); border:1px solid var(--faint); padding:0.35rem 0.7rem; font-weight:400; }
+      .btn:disabled { opacity:0.4; cursor:not-allowed; }
+      .modes { display:flex; gap:0.5rem; margin:0.5rem 0 1rem; align-items:center; flex-wrap:wrap; }
+      .modes .btn.on { border-color:var(--good); color:var(--good); }
+      .modes .btn.on#modeLive { border-color:var(--accent); color:var(--accent); }
+      .stats { display:flex; gap:1.4rem; flex-wrap:wrap; margin-bottom:0.7rem; color:var(--muted); }
+      .stats b { color:var(--ink); font-size:1.2rem; }
+      .term { background:var(--panel); border:1px solid var(--faint); border-radius:8px; height:340px; overflow-y:auto; padding:0.7rem 0.8rem; font-size:0.85rem; }
+      .line { white-space:pre-wrap; word-break:break-word; }
+      .prompt { color:var(--good); }
+      .dim { color:var(--muted); }
+      .good { color:var(--good); }
+      .warn { color:var(--warn); }
+      .bad { color:var(--accent); font-weight:700; }
+      .controls { display:flex; gap:0.6rem; margin:0.8rem 0; flex-wrap:wrap; align-items:center; }
+      .status { min-height:1.3em; color:var(--muted); font-size:0.85rem; }
+      .status.err { color:var(--accent); }
+      [hidden] { display:none !important; }
+      .note { color:var(--muted); font-size:0.8rem; margin-top:1.6rem; }
+      footer { margin-top:2rem; color:var(--muted); font-size:0.8rem; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <a class="back" href="https://bisks.net/">← bisks.net</a>
+      <h1><span class="cmd">rm</span>roul<span id="secret">e</span>tte</h1>
+      <p class="sub">timeout 30 rm -rf $randompath — how many shots can you survive?</p>
+
+      <div class="auth-bar" id="authBar"></div>
+
+      <div class="modes">
+        <button class="btn ghost on" id="modeFake" type="button">fake mode · simulated machine</button>
+        <button class="btn ghost" id="modeLive" type="button">live mode · your PDS</button>
+        <button class="btn ghost" id="restockBtn" type="button" hidden>restock decoys</button>
+      </div>
+
+      <div class="stats">
+        <span>streak <b id="streak">0</b></span>
+        <span>best <b id="best">0</b></span>
+        <span>paths left <b id="left">0</b></span>
+        <span>damage <b id="damage"></b></span>
+      </div>
+
+      <div class="term" id="term" aria-live="polite"></div>
+
+      <div class="controls">
+        <button class="btn" id="pullBtn" type="button">pull the trigger</button>
+        <button class="btn ghost" id="resetBtn" type="button">new game</button>
+        <span id="shareRow" hidden><a id="shareLink" target="_blank" rel="noopener">post this to bluesky →</a></span>
+      </div>
+      <div class="status" id="status"></div>
+
+      <p class="note">
+        Each shot picks a random path and runs rm at a random speed; timeout kills it after 30s. Scratch dirs are
+        fine, <code>~/Documents</code> hurts (three wounds and you're done), and <code>/boot</code>, <code>/lib</code>
+        or <code>/</code> end the game. <b>Live mode</b> writes decoy "files" as records in
+        <code>net.bisks.rmrf.file</code> in your own repo, and a shot really deletes one. That collection is the only
+        thing the login can write to — your posts, follows and everything else are out of reach.
+      </p>
+
+      <footer>
+        <a href="https://rateyourbuild.bisks.net/site/rmroulette">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+    <script src="lib/handle-typeahead.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
