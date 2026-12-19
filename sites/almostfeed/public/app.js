@@ -15,6 +15,36 @@ const FEED_PARALLEL = 5;
 // Posts read per followed account (getAuthorFeed's own maximum is 100).
 const FEED_LIMIT = 30;
 
+// Everything downloaded for a handle+mode (parsed repo, hydrated posts, queues)
+// is kept in IndexedDB so a refresh restores the page instead of re-downloading.
+// IndexedDB structured-clones Sets and Maps, so the state object is stored as is.
+const LAST_KEY = "almostfeed.last.v1";
+const idb = () => new Promise((res, rej) => {
+  const r = indexedDB.open("almostfeed", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("runs");
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function cacheGet(key) {
+  try {
+    const db = await idb();
+    return await new Promise((res, rej) => { const q = db.transaction("runs").objectStore("runs").get(key); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  } catch { return null; }
+}
+async function cachePut(key, val) {
+  try {
+    const db = await idb();
+    await new Promise((res, rej) => { const t = db.transaction("runs", "readwrite"); t.objectStore("runs").put(val, key); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  } catch {}
+}
+const cacheKey = (h, mode) => h + "|" + mode;
+function saveState() {
+  if (!state) return;
+  state.savedAt = Date.now();
+  localStorage.setItem(LAST_KEY, JSON.stringify({ handle: state.handle, mode: state.mode }));
+  cachePut(cacheKey(state.handle, state.mode), state);
+}
+
 const $ = (id) => document.getElementById(id);
 let hidden = new Set(JSON.parse(localStorage.getItem(HIDE_KEY) || "[]"));
 let state = null; // { did, handle, queue, found, repliedTo, repliedRoots, scanned }
@@ -42,12 +72,22 @@ async function resolve(h) {
   return (await r.json()).did;
 }
 
-async function start(raw) {
+async function start(raw, fresh) {
   const h = cleanHandle(raw);
   if (!h) return;
   $("go").disabled = true;
   $("list").innerHTML = ""; $("bar").hidden = true; $("more").hidden = true;
   try {
+    const cached = fresh ? null : await cacheGet(cacheKey(h, $("mode").value));
+    if (cached && cached.found) {
+      state = cached;
+      const run = state;
+      render();
+      $("more").hidden = pending() === 0;
+      status(`restored from this browser's cache (saved ${ago(new Date(state.savedAt || Date.now()).toISOString())} ago). Press "re-download" for fresh data.`);
+      if (!run.magicDone) loadMagic(run).then(() => { if (run === state) { render(); saveState(); } }).catch(() => {});
+      return;
+    }
     status("resolving " + h + "…");
     const did = await resolve(h);
     const pds = await resolvePds(did);
@@ -78,7 +118,7 @@ async function start(raw) {
     state = { magic: [], did, handle: h, queue, followQueue, totalFollows: followQueue.length, found: [], seen: new Set(), likedAt, affinity, repliedTo, repliedRoots, totalLikes: likes.length, mode: $("mode").value };
     const run = state;
     await more();
-    loadMagic(run).then(() => run === state && render()).catch(() => {});
+    loadMagic(run).then(() => { if (run === state) { render(); saveState(); } }).catch(() => {});
   } catch (e) {
     status(e.message, true);
   } finally {
@@ -95,6 +135,7 @@ async function more() {
   } finally {
     $("more").hidden = pending() === 0;
     $("more").disabled = false;
+    saveState();
   }
 }
 
@@ -361,6 +402,7 @@ async function loadMagic(run) {
     } catch {}
   }
   run.magic = out.sort((a, b) => b.score - a.score);
+  run.magicDone = true;
 }
 
 // One suggestion in the top three cards, a second further down the page when
@@ -444,6 +486,17 @@ function render() {
 }
 
 $("f").addEventListener("submit", (e) => { e.preventDefault(); start($("handle").value); });
+$("refetch").addEventListener("click", () => start($("handle").value, true));
+
+// Reload: put the last handle back and restore its cached run.
+try {
+  const last = JSON.parse(localStorage.getItem(LAST_KEY) || "null");
+  if (last?.handle) {
+    $("handle").value = last.handle;
+    if (last.mode) $("mode").value = last.mode;
+    start(last.handle);
+  }
+} catch {}
 $("mode").addEventListener("change", () => { if ($("handle").value.trim()) start($("handle").value); });
 $("sort").addEventListener("change", () => state && render());
 $("more").addEventListener("click", () => more());
