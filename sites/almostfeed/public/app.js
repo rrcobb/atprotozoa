@@ -1,5 +1,6 @@
 import { fetchRepoRecordsWithKeys } from "./lib/car.js";
 import { resolvePds } from "./lib/identity.js";
+import { login, completeLoginIfCallback, getSession, clearSession } from "./lib/oauth.js";
 
 const AV = "https://public.api.bsky.app/xrpc/";
 const HIDE_KEY = "almostfeed.hidden.v1";
@@ -485,19 +486,52 @@ function render() {
   share.href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(`${shown.length} posts I almost replied to (and liked instead).\n\nhttps://almostfeed.bisks.net`);
 }
 
-$("f").addEventListener("submit", (e) => { e.preventDefault(); start($("handle").value); });
-$("refetch").addEventListener("click", () => start($("handle").value, true));
+// Sign-in gate: the feed is built from the signed-in account's own likes and
+// follows, so you can only run it for yourself. OAuth scope is the bare "atproto"
+// (identity only, no repo access); the repo/AppView reads that follow are public.
+let session = null;
+try { session = (await completeLoginIfCallback()) || (await getSession()); }
+catch (e) { status("sign-in failed: " + e.message, true); }
 
-// Reload: put the last handle back and restore its cached run.
-try {
-  const last = JSON.parse(localStorage.getItem(LAST_KEY) || "null");
-  if (last?.handle) {
-    $("handle").value = last.handle;
-    if (last.mode) $("mode").value = last.mode;
-    start(last.handle);
-  }
-} catch {}
-$("mode").addEventListener("change", () => { if ($("handle").value.trim()) start($("handle").value); });
+function renderAuth() {
+  const on = !!session;
+  $("handle").hidden = on;
+  $("mode").hidden = !on;
+  $("go").textContent = on ? "Find them" : "Sign in with Bluesky";
+  $("who").hidden = !on;
+  if (on) $("whoName").textContent = "@" + session.handle;
+}
+renderAuth();
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (session) return start(session.handle);
+  const h = cleanHandle($("handle").value);
+  if (!h) return;
+  $("go").disabled = true;
+  status("redirecting to Bluesky…");
+  try { await login(h); } // redirects away
+  catch (err) { $("go").disabled = false; status(err.message, true); }
+});
+$("signout").addEventListener("click", async () => {
+  await clearSession();
+  session = null; state = null;
+  localStorage.removeItem(LAST_KEY);
+  $("list").innerHTML = ""; $("bar").hidden = true; $("more").hidden = true;
+  status("");
+  renderAuth();
+});
+$("refetch").addEventListener("click", () => session && start(session.handle, true));
+
+// Reload: restore the signed-in account's cached run.
+if (session) {
+  try {
+    const last = JSON.parse(localStorage.getItem(LAST_KEY) || "null");
+    if (last?.mode) $("mode").value = last.mode;
+  } catch {}
+  start(session.handle);
+}
+$("mode").addEventListener("change", () => { if (session) start(session.handle); });
 $("sort").addEventListener("change", () => state && render());
 $("more").addEventListener("click", () => more());
 
