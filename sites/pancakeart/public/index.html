@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>pancake art simulator — learn to draw with batter</title>
+<meta name="description" content="A griddle you can learn on. Draw with batter, watch it cook, flip once, and get graded. Whatever hits the pan first browns darkest." />
+<meta property="og:title" content="pancake art simulator" />
+<meta property="og:description" content="Draw with batter, watch it cook, flip once, get graded. Whatever hits the pan first browns darkest." />
+<meta property="og:url" content="https://pancakeart.bisks.net/" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://pancakeart.bisks.net/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="A pancake with a smiley face drawn in darker batter on a dark griddle." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="pancake art simulator" />
+<meta name="twitter:description" content="Draw with batter, watch it cook, flip once, get graded." />
+<meta name="twitter:image" content="https://pancakeart.bisks.net/og.png" />
+<style>
+  :root {
+    --bg: #1b1410; --card: #261c16; --border: #4a3626; --fg: #f2e6d4; --dim: #b9a07e;
+    --butter: #f4c95d; --maple: #d9822b; --ok: #8fd18f;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: radial-gradient(ellipse at 50% -20%, #3a281b, var(--bg) 60%); color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.45; }
+  header { max-width: 1100px; margin: 0 auto; padding: 22px 16px 6px; }
+  h1 { margin: 0; font-size: 1.7rem; letter-spacing: -0.01em; }
+  h1 em { color: var(--butter); font-style: normal; }
+  .sub { color: var(--dim); margin: 4px 0 0; max-width: 62ch; }
+  main { max-width: 1100px; margin: 0 auto; padding: 12px 16px 28px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .stagebox { position: relative; }
+  canvas#stage { width: 100%; aspect-ratio: 1; display: block; border-radius: 14px; border: 2px solid var(--border);
+    touch-action: none; cursor: crosshair; background: #333; }
+  canvas#stage.locked { cursor: not-allowed; }
+  canvas#stage.flipping { animation: flip 0.44s ease-in-out; }
+  @keyframes flip { 0% { transform: perspective(900px) rotateY(0); } 50% { transform: perspective(900px) rotateY(90deg) translateY(-6%); } 100% { transform: perspective(900px) rotateY(0); } }
+  .hud { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin: 8px 2px 0; color: var(--dim); font-size: 0.92rem; }
+  .hud b { color: var(--fg); font-variant-numeric: tabular-nums; }
+  #status { min-height: 2.8em; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+  .panel h2 { margin: 0 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip, .btn { font: inherit; color: var(--fg); background: #33261d; border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+  .chip:hover, .btn:hover:not(:disabled) { border-color: var(--butter); }
+  .chip.on { background: var(--butter); color: #2a1a08; border-color: var(--butter); font-weight: 600; }
+  .btn { border-radius: 10px; padding: 8px 14px; font-weight: 600; }
+  .btn.go { background: var(--maple); border-color: var(--maple); color: #1d1008; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  select { font: inherit; color: var(--fg); background: #33261d; border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+  input[type=range] { width: 100%; accent-color: var(--maple); }
+  .note { color: var(--dim); font-size: 0.88rem; margin: 4px 0 0; }
+  ol#coach { margin: 0; padding-left: 1.2em; }
+  ol#coach li { padding: 2px 0; }
+  ol#coach li span { float: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  ol#coach li.now { color: var(--butter); font-weight: 600; }
+  ol#coach li.past { color: #7f6c55; text-decoration: line-through; }
+  #result { margin-top: 12px; }
+  .score { display: flex; align-items: baseline; gap: 10px; }
+  #score { font-size: 3rem; font-weight: 800; color: var(--butter); line-height: 1; }
+  #grade { font-size: 1.15rem; }
+  .bar { display: grid; grid-template-columns: 58px 1fr; gap: 8px; align-items: center; font-size: 0.85rem; color: var(--dim); margin: 3px 0; }
+  .bar i { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--maple), var(--butter)); }
+  #tips { margin: 8px 0; padding-left: 1.1em; }
+  a { color: var(--butter); }
+  details { color: var(--dim); font-size: 0.92rem; }
+  details p { margin: 6px 0; }
+  footer { max-width: 1100px; margin: 0 auto; padding: 8px 16px 30px; color: var(--dim); font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>pancake <em>art</em> simulator</h1>
+  <p class="sub">Whatever hits the pan first browns darkest. Draw the dark bits, wait, draw the lighter bits, pour the base, flip once. Everything you draw comes out mirrored.</p>
+</header>
+<main>
+  <section>
+    <div class="stagebox">
+      <canvas id="stage" aria-label="Griddle: drag to squeeze batter onto the pan"></canvas>
+    </div>
+    <div class="hud"><span id="status">…</span><span>pan time <b id="clock">0:00</b></span></div>
+  </section>
+  <aside>
+    <div class="panel">
+      <h2>what are we making</h2>
+      <div class="row" id="tpls"></div>
+      <p class="note" id="tplblurb"></p>
+      <label class="note" style="display:block;margin-top:6px"><input type="checkbox" id="guide" checked /> show guide (mirrored until you flip)</label>
+    </div>
+    <div class="panel">
+      <h2>tools</h2>
+      <div class="row">
+        <button class="chip on" id="tool-bottle" type="button">squeeze bottle</button>
+        <button class="chip" id="tool-ladle" type="button">ladle (base)</button>
+        <select id="tip" aria-label="bottle tip">
+          <option value="fine">fine tip</option>
+          <option value="medium" selected>medium tip</option>
+          <option value="wide">wide tip</option>
+        </select>
+      </div>
+      <p class="note">Slow hand = fat lines. Fast hand = thin lines. Hold still and it puddles.</p>
+    </div>
+    <div class="panel">
+      <h2>griddle · <span id="heatval">175°C</span></h2>
+      <input type="range" id="heat" min="140" max="230" value="175" step="1" aria-label="griddle temperature in celsius" />
+      <p class="note" id="heatnote"></p>
+      <h2 style="margin-top:10px">time warp (hands off the bottle)</h2>
+      <div class="row" id="warp"></div>
+    </div>
+    <div class="panel">
+      <h2>coach</h2>
+      <ol id="coach"></ol>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="peek" type="button" title="hold to lift a corner and look at the underside">hold to peek</button>
+        <button class="btn go" id="flip" type="button">flip</button>
+        <button class="btn go" id="plate" type="button" title="flip first, then plate it">plate it</button>
+        <button class="btn" id="again" type="button">new pancake</button>
+      </div>
+    </div>
+    <div class="panel" id="result" hidden>
+      <h2>plated</h2>
+      <div class="score"><span id="score">0</span><span id="grade"></span></div>
+      <div id="bars"></div>
+      <ul id="tips"></ul>
+      <div class="row">
+        <a class="btn" id="postlink" href="#" target="_blank" rel="noopener">post to Bluesky</a>
+        <button class="btn" id="share" type="button" hidden>share image</button>
+        <button class="btn" id="save" type="button">save image</button>
+        <button class="btn go" id="again2" type="button">go again</button>
+      </div>
+    </div>
+    <details class="panel">
+      <summary>how the cooking works</summary>
+      <p>Batter is a thin film that flows until it sets. Setting is faster on a hotter pan and in thinner batter, so a pour spreads into a disc while a line stays a line.</p>
+      <p>The side on the pan browns at a rate that rises with temperature, a little faster in thin batter. Colour tracks cook time: pale, golden, amber, brown, then burnt. A line drawn 90 seconds before the base layer ends up much darker than the base.</p>
+      <p>Flipping turns the pancake over a vertical axis, so the picture is reversed left to right. Flip while the batter is still runny and it smears.</p>
+      <p>This is a physically-flavoured model tuned by feel, not a lab instrument. Real batters differ in sugar, fat and griddle; the lessons (dark first, light last, thin browns faster, mirror it) are the real ones.</p>
+    </details>
+  </aside>
+</main>
+<footer>
+  <a href="https://rateyourbuild.bisks.net/site/pancakeart">rate this on rateyourbuild →</a>
+</footer>
+<script type="module" src="lib/app.js"></script>
+</body>
+</html>
