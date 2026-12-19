@@ -64,7 +64,15 @@ function ago(iso) {
   return (s / 86400 / 365 | 0) + "y";
 }
 const didOf = (uri) => uri.split("/")[2];
-const webUrl = (p) => `https://bsky.app/profile/${p.author.handle}/post/${p.uri.split("/").pop()}`;
+// Where post/profile links open. A page can't tell which apps are installed, so this is a
+// remembered choice. parfait.social serves universal/app links (assetlinks + apple-app-site-association),
+// so with its app installed, a parfait.social link opens in the app; otherwise it opens its web client.
+const CLIENT_KEY = "almostfeed:client";
+const CLIENTS = { bsky: "https://bsky.app", parfait: "https://parfait.social" };
+let client = localStorage.getItem(CLIENT_KEY) in CLIENTS ? localStorage.getItem(CLIENT_KEY) : "bsky";
+const profileUrl = (who) => client === "parfait" ? `${CLIENTS.parfait}/${who}` : `${CLIENTS.bsky}/profile/${who}`;
+const postPath = (handle, uri) => client === "parfait" ? `${CLIENTS.parfait}/${handle}/post/${uri.split("/").pop()}` : `${CLIENTS.bsky}/profile/${handle}/post/${uri.split("/").pop()}`;
+const webUrl = (p) => postPath(p.author.handle, p.uri);
 
 async function resolve(h) {
   if (h.startsWith("did:")) return h;
@@ -208,7 +216,7 @@ function classify(p, likedAt) {
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const safeUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
-const postUrl = (author, uri) => `https://bsky.app/profile/${author.handle}/post/${uri.split("/").pop()}`;
+const postUrl = (author, uri) => postPath(author.handle, uri);
 const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
 
 // Post text with facets (links, mentions, hashtags). Facet offsets are UTF-8 byte
@@ -228,7 +236,7 @@ function richText(rec) {
     const ft = f.features[0];
     let href = null;
     if (ft.$type === "app.bsky.richtext.facet#link") href = safeUrl(ft.uri);
-    else if (ft.$type === "app.bsky.richtext.facet#mention") href = "https://bsky.app/profile/" + ft.did;
+    else if (ft.$type === "app.bsky.richtext.facet#mention") href = profileUrl(ft.did);
     else if (ft.$type === "app.bsky.richtext.facet#tag") href = "https://bsky.app/hashtag/" + encodeURIComponent(ft.tag);
     if (href) { const a = el("a", "rt", label); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; box.append(a); }
     else box.append(label);
@@ -438,7 +446,7 @@ function card(it) {
     const body = el("div", "body");
     const head = el("div", "head");
     const nm = el("a", "who", p.author.displayName || p.author.handle);
-    nm.href = "https://bsky.app/profile/" + p.author.handle; nm.target = "_blank"; nm.rel = "noopener";
+    nm.href = profileUrl(p.author.handle); nm.target = "_blank"; nm.rel = "noopener";
     const when = el("a", "when", " @" + p.author.handle + " · " + ago(rec.createdAt));
     when.href = postUrl(p.author, p.uri); when.target = "_blank"; when.rel = "noopener";
     head.append(nm, when);
@@ -533,6 +541,8 @@ if (session) {
 }
 $("mode").addEventListener("change", () => { if (session) start(session.handle); });
 $("sort").addEventListener("change", () => state && render());
+$("client").value = client;
+$("client").addEventListener("change", () => { client = $("client").value; localStorage.setItem(CLIENT_KEY, client); if (state) render(); });
 $("more").addEventListener("click", () => more());
 
 $("filter").addEventListener("change", () => state && render());
