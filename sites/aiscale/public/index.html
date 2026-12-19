@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>aiscale — atproto-first or ai-first? — bisks.net</title>
+<meta name="description" content="Type in a Bluesky account and get a 0–6 score: pure atproto at one end, pure ai at the other. Counts topic words in their whole post history." />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="aiscale — atproto-first or ai-first?" />
+<meta property="og:description" content="A 0–6 scale from pure atproto to pure ai, scored from any account's post history." />
+<meta property="og:url" content="https://aiscale.bisks.net/" />
+<meta property="og:image" content="https://aiscale.bisks.net/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="aiscale — atproto-first or ai-first?" />
+<meta name="twitter:image" content="https://aiscale.bisks.net/og.png" />
+<style>
+  :root { color-scheme: dark; --a:#5aa9ff; --b:#ff9a5a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#101318; color:#dde3ec; font:15px/1.6 ui-monospace,Consolas,monospace; }
+  main { max-width:680px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { margin:0 0 4px; font-size:24px; }
+  .sub { color:#8a95a6; font-size:13px; margin:0 0 20px; }
+  form { display:flex; gap:8px; }
+  input { flex:1; font:inherit; padding:10px 12px; background:#171c24; color:inherit; border:1px solid #2a3340; border-radius:8px; }
+  button, .btn { font:inherit; padding:10px 14px; background:#2a3a55; color:#fff; border:0; border-radius:8px; cursor:pointer; text-decoration:none; display:inline-block; }
+  button:disabled { opacity:.5; }
+  .card { background:#171c24; border:1px solid #2a3340; border-radius:12px; padding:18px; margin-top:18px; }
+  .card[hidden], #status[hidden] { display:none; }
+  #status { margin-top:14px; color:#8a95a6; font-size:13px; }
+  #status.err { color:#ff7b7b; }
+  .scale { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin:14px 0 6px; }
+  .tick { height:34px; border-radius:6px; display:flex; align-items:center; justify-content:center; background:#222a36; color:#8a95a6; }
+  .tick.on { color:#fff; font-weight:700; outline:2px solid #fff; }
+  .ends { display:flex; justify-content:space-between; font-size:12px; color:#8a95a6; }
+  .big { font-size:30px; margin:0; }
+  .lbl { color:#8a95a6; font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin:14px 0 4px; }
+  .actions { margin-top:16px; display:flex; gap:8px; flex-wrap:wrap; }
+  footer { margin-top:32px; font-size:12px; color:#6f7a8b; }
+  a { color:#8ab8ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ai<span id="secret" style="cursor:pointer">s</span>cale</h1>
+  <p class="sub">atproto-first ↔ ai-first. type an account, get a 0–6.</p>
+
+  <form id="goForm" autocomplete="off">
+    <input id="handle" type="text" placeholder="you.bsky.social" autocapitalize="off" spellcheck="false" />
+    <button id="goBtn" type="submit">score</button>
+  </form>
+  <div id="status" hidden></div>
+
+  <section id="result" class="card" hidden>
+    <p class="big" id="verdict"></p>
+    <div class="scale" id="scale"></div>
+    <div class="ends"><span>0 pure atproto</span><span>6 pure ai</span></div>
+    <div class="lbl">breakdown</div>
+    <div id="breakdown"></div>
+    <div class="lbl">atproto words it counted</div>
+    <div id="atpWords"></div>
+    <div class="lbl">ai words it counted</div>
+    <div id="aiWords"></div>
+    <div class="actions">
+      <a id="shareBtn" class="btn" target="_blank" rel="noopener">post to bluesky</a>
+    </div>
+  </section>
+
+  <footer>
+    reads the account's whole public repo (original posts and replies) straight from their PDS.
+    a post counts once per side it touches, then score = round(6 × ai ÷ (ai + atproto)).
+    it measures what someone posts about, nothing more.
+    · <a href="https://rateyourbuild.bisks.net/site/aiscale">rate this on rateyourbuild →</a>
+    · <a href="https://bisks.net">bisks.net</a>
+  </footer>
+</main>
+<script src="lib/handle-typeahead.js"></script>
+<script>
+  if (window.attachHandleTypeahead) window.attachHandleTypeahead(document.getElementById("handle"));
+</script>
+<script type="module">
+import { fetchRepoRecordsWithKeys } from "./lib/car.js";
+import { resolvePds } from "./lib/identity.js";
+import { tally, score, topTerms, LABELS } from "./lib/scale.js";
+
+const $ = (id) => document.getElementById(id);
+const PUB = "https://public.api.bsky.app/xrpc";
+
+function say(msg, err) {
+  const s = $("status");
+  s.hidden = !msg;
+  s.textContent = msg || "";
+  s.className = err ? "err" : "";
+}
+
+async function resolveDid(input) {
+  const h = input.trim().replace(/^@/, "").toLowerCase();
+  if (h.startsWith("did:")) return { did: h, handle: h };
+  const r = await fetch(`${PUB}/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(h)}`);
+  if (!r.ok) throw new Error(`couldn't find "${h}"`);
+  return { did: (await r.json()).did, handle: h };
+}
+
+// Fallback when the repo download fails (non-CORS PDS, oversize repo): page the
+// AppView author feed until the cursor runs out.
+async function postsViaFeed(did) {
+  const out = [];
+  let cursor = "";
+  do {
+    const u = new URL(`${PUB}/app.bsky.feed.getAuthorFeed`);
+    u.searchParams.set("actor", did);
+    u.searchParams.set("limit", "100");
+    u.searchParams.set("filter", "posts_with_replies");
+    if (cursor) u.searchParams.set("cursor", cursor);
+    const r = await fetch(u);
+    if (!r.ok) break;
+    const d = await r.json();
+    for (const it of d.feed || []) {
+      if (it.reason || it.post.author.did !== did) continue;
+      out.push(it.post.record.text || "");
+    }
+    cursor = d.cursor || "";
+    say(`reading feed… ${out.length} posts`);
+  } while (cursor);
+  return out;
+}
+
+function render(handle, t, s) {
+  $("result").hidden = false;
+  const scale = $("scale");
+  scale.textContent = "";
+  for (let i = 0; i <= 6; i++) {
+    const d = document.createElement("div");
+    d.className = "tick" + (s && i === s.value ? " on" : "");
+    d.textContent = i;
+    if (s && i === s.value) d.style.background = `color-mix(in srgb, var(--a) ${100 - (i / 6) * 100}%, var(--b))`;
+    scale.appendChild(d);
+  }
+  if (!s) {
+    $("verdict").textContent = "no signal";
+    $("breakdown").textContent = `${t.total} posts read, none about ai or atproto — nothing to place.`;
+    $("atpWords").textContent = $("aiWords").textContent = "—";
+    $("shareBtn").hidden = true;
+    return;
+  }
+  const label = LABELS[s.value];
+  $("verdict").textContent = `${s.value}/6 — ${label}`;
+  $("breakdown").textContent =
+    `${t.total} posts read · ${t.atp} about atproto · ${t.ai} about ai · ${t.both} about both`;
+  const fmt = (m) => topTerms(m).map(([k, v]) => `${k} ×${v}`).join(", ") || "—";
+  $("atpWords").textContent = fmt(t.atpWords);
+  $("aiWords").textContent = fmt(t.aiWords);
+  const text = `@${handle} scores ${s.value}/6 on the ai ↔ atproto scale (${label}).\nhttps://aiscale.bisks.net/`;
+  $("shareBtn").hidden = false;
+  $("shareBtn").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
+}
+
+$("goForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const raw = $("handle").value;
+  if (!raw.trim()) return;
+  $("goBtn").disabled = true;
+  $("result").hidden = true;
+  try {
+    say("resolving…");
+    const { did, handle } = await resolveDid(raw);
+    let texts;
+    try {
+      const pds = await resolvePds(did);
+      if (!pds) throw new Error("no PDS");
+      const { records } = await fetchRepoRecordsWithKeys(pds, did, "app.bsky.feed.post", say);
+      texts = records.map((r) => r.value.text || "");
+    } catch (_) {
+      say("repo download failed, reading the feed instead…");
+      texts = await postsViaFeed(did);
+    }
+    const t = tally(texts);
+    render(handle, t, score(t));
+    say("");
+  } catch (err) {
+    say(err.message || String(err), true);
+  } finally {
+    $("goBtn").disabled = false;
+  }
+});
+
+$("secret").addEventListener("click", () => {
+  const e = $("handle");
+  e.value = "@cee.wtf";
+  e.dispatchEvent(new Event("input", { bubbles: true }));
+  e.dispatchEvent(new Event("change", { bubbles: true }));
+  e.focus();
+});
+</script>
+</body>
+</html>
