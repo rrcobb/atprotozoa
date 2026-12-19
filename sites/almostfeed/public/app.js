@@ -162,30 +162,197 @@ function classify(p, likedAt) {
   return { p, likedAt, tags, score };
 }
 
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const safeUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
+const postUrl = (author, uri) => `https://bsky.app/profile/${author.handle}/post/${uri.split("/").pop()}`;
+const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n || 0));
+
+// Post text with facets (links, mentions, hashtags). Facet offsets are UTF-8 byte
+// ranges, so slice the encoded bytes rather than the JS string.
+function richText(rec) {
+  const box = el("div", "text");
+  const text = rec.text || "";
+  const facets = (rec.facets || []).filter((f) => f.index && f.features?.length).sort((a, b) => a.index.byteStart - b.index.byteStart);
+  if (!facets.length) { box.textContent = text || "(no text)"; return box; }
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const bytes = enc.encode(text);
+  let pos = 0;
+  for (const f of facets) {
+    if (f.index.byteStart < pos || f.index.byteEnd > bytes.length) continue;
+    box.append(dec.decode(bytes.slice(pos, f.index.byteStart)));
+    const label = dec.decode(bytes.slice(f.index.byteStart, f.index.byteEnd));
+    const ft = f.features[0];
+    let href = null;
+    if (ft.$type === "app.bsky.richtext.facet#link") href = safeUrl(ft.uri);
+    else if (ft.$type === "app.bsky.richtext.facet#mention") href = "https://bsky.app/profile/" + ft.did;
+    else if (ft.$type === "app.bsky.richtext.facet#tag") href = "https://bsky.app/hashtag/" + encodeURIComponent(ft.tag);
+    if (href) { const a = el("a", "rt", label); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer"; box.append(a); }
+    else box.append(label);
+    pos = f.index.byteEnd;
+  }
+  box.append(dec.decode(bytes.slice(pos)));
+  return box;
+}
+
+function avatar(author) {
+  const a = el("div", "av");
+  const u = safeUrl(author.avatar || "");
+  if (u) { const i = el("img"); i.src = u; i.alt = ""; i.loading = "lazy"; a.append(i); }
+  else a.textContent = (author.displayName || author.handle || "?")[0].toUpperCase();
+  return a;
+}
+
+function imagesGrid(images) {
+  const g = el("div", "imgs n" + Math.min(images.length, 4));
+  images.forEach((im, idx) => {
+    const b = el("button", "img"); b.type = "button";
+    const i = el("img"); i.src = im.thumb; i.alt = im.alt || ""; i.loading = "lazy";
+    if (images.length === 1 && im.aspectRatio) b.style.aspectRatio = `${im.aspectRatio.width} / ${im.aspectRatio.height}`;
+    b.append(i);
+    if (im.alt) b.append(el("span", "alt", "ALT"));
+    b.onclick = () => openLightbox(images, idx);
+    g.append(b);
+  });
+  return g;
+}
+
+function externalCard(x) {
+  const href = safeUrl(x.uri);
+  if (!href) return null;
+  const a = el("a", "ext"); a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+  if (x.thumb) { const i = el("img"); i.src = x.thumb; i.alt = ""; i.loading = "lazy"; a.append(i); }
+  const t = el("div", "extt");
+  t.append(el("div", "host", new URL(href).hostname.replace(/^www\./, "")), el("div", "extti", x.title || href));
+  if (x.description) t.append(el("div", "extd", x.description));
+  a.append(t);
+  return a;
+}
+
+function quoteCard(r) {
+  if (!r || !r.uri) return null;
+  const q = el("a", "quote"); q.target = "_blank"; q.rel = "noopener";
+  if (r.$type?.endsWith("viewNotFound") || r.$type?.endsWith("viewBlocked") || !r.author) {
+    q.textContent = r.$type?.endsWith("viewBlocked") ? "quoted post is blocked" : "quoted post unavailable";
+    q.classList.add("gone");
+    return q;
+  }
+  q.href = postUrl(r.author, r.uri);
+  const h = el("div", "qh");
+  const av = avatar(r.author); av.classList.add("sm");
+  h.append(av, el("b", null, r.author.displayName || r.author.handle), el("span", "when", " @" + r.author.handle));
+  q.append(h, richText(r.value || {}));
+  const emb = (r.embeds || [])[0];
+  if (emb) { const m = embedView(emb, true); if (m) q.append(m); }
+  return q;
+}
+
+// Renders an AppView embed view. `nested` skips quotes inside quotes.
+function embedView(e, nested) {
+  if (!e) return null;
+  const t = e.$type || "";
+  if (t.startsWith("app.bsky.embed.images")) return imagesGrid(e.images || []);
+  if (t.startsWith("app.bsky.embed.external")) return externalCard(e.external);
+  if (t.startsWith("app.bsky.embed.video")) {
+    const box = el("div", "vidbox");
+    if (e.thumbnail) { const i = el("img"); i.src = e.thumbnail; i.alt = e.alt || ""; i.loading = "lazy"; box.append(i); }
+    box.append(el("span", "play", "▶"));
+    box.onclick = () => playVideo(box, e);
+    return box;
+  }
+  if (t.startsWith("app.bsky.embed.recordWithMedia")) {
+    const wrap = el("div");
+    const m = embedView(e.media, nested); if (m) wrap.append(m);
+    const q = nested ? null : quoteCard(e.record?.record); if (q) wrap.append(q);
+    return wrap;
+  }
+  if (t.startsWith("app.bsky.embed.record")) {
+    const r = e.record;
+    if (r?.$type?.includes("generator") || r?.$type?.includes("list") || r?.$type?.includes("starterpack")) {
+      return el("div", "quote gone", (r.displayName || r.name || "a feed/list") + " · shared by " + (r.creator?.handle ? "@" + r.creator.handle : "someone"));
+    }
+    return nested ? el("div", "quote gone", "quoted post") : quoteCard(r);
+  }
+  return null;
+}
+
+// HLS playlists play natively in Safari; elsewhere fall back to the post.
+function playVideo(box, e) {
+  const v = document.createElement("video");
+  v.controls = true; v.autoplay = true; v.playsInline = true; v.poster = e.thumbnail || "";
+  if (v.canPlayType("application/vnd.apple.mpegurl")) { v.src = e.playlist; box.replaceChildren(v); }
+  else { box.querySelector(".play").textContent = "open on bsky.app to watch"; box.onclick = null; box.classList.add("nohls"); }
+}
+
+let lb = null;
+function openLightbox(images, idx) {
+  if (!lb) {
+    lb = el("div", "lb"); lb.hidden = true;
+    lb.innerHTML = '<button class="x" aria-label="close">×</button><button class="pv" aria-label="previous">‹</button><img alt=""><button class="nx" aria-label="next">›</button><div class="cap"></div>';
+    document.body.append(lb);
+    lb.addEventListener("click", (ev) => { if (ev.target === lb || ev.target.classList.contains("x")) lb.hidden = true; });
+    document.addEventListener("keydown", (ev) => {
+      if (lb.hidden) return;
+      if (ev.key === "Escape") lb.hidden = true;
+      if (ev.key === "ArrowLeft") lb.querySelector(".pv").click();
+      if (ev.key === "ArrowRight") lb.querySelector(".nx").click();
+    });
+  }
+  let i = idx;
+  const show = () => { lb.querySelector("img").src = images[i].fullsize; lb.querySelector("img").alt = images[i].alt || ""; lb.querySelector(".cap").textContent = images[i].alt || ""; };
+  lb.querySelector(".pv").onclick = (ev) => { ev.stopPropagation(); i = (i + images.length - 1) % images.length; show(); };
+  lb.querySelector(".nx").onclick = (ev) => { ev.stopPropagation(); i = (i + 1) % images.length; show(); };
+  lb.querySelector(".pv").hidden = lb.querySelector(".nx").hidden = images.length < 2;
+  show();
+  lb.hidden = false;
+}
+
+const hasMedia = (p) => /images|video|external|recordWithMedia/.test(p.embed?.$type || "");
+const FILTERS = {
+  all: () => true,
+  asks: (i) => i.tags.some(([t]) => t === "asks something"),
+  mentions: (i) => i.tags.some(([t]) => t === "mentions you" || t === "replied to you"),
+  media: (i) => hasMedia(i.p),
+  unanswered: (i) => i.p.replyCount === 0,
+};
+
 function render() {
   const sort = $("sort").value;
-  const shown = state.found.filter((i) => !hidden.has(i.p.uri));
-  shown.sort(sort === "score" ? (a, b) => b.score - a.score || (a.likedAt < b.likedAt ? 1 : -1) : (a, b) => (a.likedAt < b.likedAt ? 1 : -1));
+  const shown = state.found.filter((i) => !hidden.has(i.p.uri) && FILTERS[$("filter").value](i));
+  shown.sort(sort === "score" ? (a, b) => b.score - a.score || (a.likedAt < b.likedAt ? 1 : -1) : sort === "posted" ? (a, b) => (a.p.record.createdAt < b.p.record.createdAt ? 1 : -1) : (a, b) => ((a.likedAt || "") < (b.likedAt || "") ? 1 : -1));
   $("bar").hidden = false;
   $("count").textContent = shown.length + " almost-replies";
   const list = $("list");
   list.innerHTML = "";
+  if (!shown.length && state.found.length) list.append(el("div", "empty", "nothing matches this filter."));
   for (const it of shown) {
-    const el = document.createElement("div"); el.className = "item";
-    const head = document.createElement("div");
-    const who = document.createElement("span"); who.className = "who"; who.textContent = (it.p.author.displayName || it.p.author.handle) + " @" + it.p.author.handle;
-    const when = document.createElement("span"); when.className = "when"; when.textContent = " · posted " + ago(it.p.record.createdAt) + (it.likedAt ? " · you liked it " + ago(it.likedAt) + " ago" : "");
-    head.append(who, when);
-    const text = document.createElement("div"); text.className = "text"; text.textContent = it.p.record.text || "(no text)";
-    const tags = document.createElement("div"); tags.className = "tags";
-    for (const [t, hot] of it.tags) { const s = document.createElement("span"); s.className = "tag" + (hot ? " hot" : ""); s.textContent = t; tags.append(s); }
-    const acts = document.createElement("div"); acts.className = "acts";
-    const a = document.createElement("a"); a.href = webUrl(it.p); a.target = "_blank"; a.rel = "noopener"; a.textContent = "finally reply";
-    const b = document.createElement("button"); b.textContent = "I didn't almost";
-    b.onclick = () => { hidden.add(it.p.uri); localStorage.setItem(HIDE_KEY, JSON.stringify([...hidden])); render(); };
+    const p = it.p, rec = p.record;
+    const card = el("article", "item");
+    card.append(avatar(p.author));
+    const body = el("div", "body");
+    const head = el("div", "head");
+    const nm = el("a", "who", p.author.displayName || p.author.handle);
+    nm.href = "https://bsky.app/profile/" + p.author.handle; nm.target = "_blank"; nm.rel = "noopener";
+    const when = el("a", "when", " @" + p.author.handle + " · " + ago(rec.createdAt));
+    when.href = postUrl(p.author, p.uri); when.target = "_blank"; when.rel = "noopener";
+    head.append(nm, when);
+    body.append(head);
+    if (rec.reply?.parent?.uri) body.append(el("div", "replyto", "↪ in a thread" + (didOf(rec.reply.parent.uri) === state.did ? " (replying to you)" : "")));
+    body.append(richText(rec));
+    const emb = embedView(p.embed, false);
+    if (emb) body.append(emb);
+    const tags = el("div", "tags");
+    if (it.likedAt) tags.append(el("span", "tag hot", "you liked it " + ago(it.likedAt) + " ago"));
+    for (const [t, hot] of it.tags) if (t !== "you liked it") tags.append(el("span", "tag" + (hot ? " hot" : ""), t));
+    body.append(tags);
+    const acts = el("div", "acts");
+    acts.append(el("span", "stat", "💬 " + compact(p.replyCount)), el("span", "stat", "🔁 " + compact((p.repostCount || 0) + (p.quoteCount || 0))), el("span", "stat", "♥ " + compact(p.likeCount)));
+    const a = el("a", "reply", "finally reply →"); a.href = postUrl(p.author, p.uri); a.target = "_blank"; a.rel = "noopener";
+    const b = el("button", null, "I didn't almost");
+    b.onclick = () => { hidden.add(p.uri); localStorage.setItem(HIDE_KEY, JSON.stringify([...hidden])); render(); };
     acts.append(a, b);
-    el.append(head, text, tags, acts);
-    list.append(el);
+    body.append(acts);
+    card.append(body);
+    list.append(card);
   }
   const share = $("share");
   share.hidden = false;
@@ -196,3 +363,5 @@ $("f").addEventListener("submit", (e) => { e.preventDefault(); start($("handle")
 $("mode").addEventListener("change", () => { if ($("handle").value.trim()) start($("handle").value); });
 $("sort").addEventListener("change", () => state && render());
 $("more").addEventListener("click", () => more());
+
+$("filter").addEventListener("change", () => state && render());
