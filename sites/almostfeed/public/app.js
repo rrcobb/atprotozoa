@@ -75,8 +75,10 @@ async function start(raw) {
     // Followed accounts I engage with most come first.
     const followQueue = follows.filter((d) => d !== did).sort((a, b) => (affinity.get(b) || 0) - (affinity.get(a) || 0));
     const likedAt = new Map(likes.map((l) => [l.uri, l.likedAt]));
-    state = { did, handle: h, queue, followQueue, totalFollows: followQueue.length, found: [], seen: new Set(), likedAt, affinity, repliedTo, repliedRoots, totalLikes: likes.length, mode: $("mode").value };
+    state = { magic: [], did, handle: h, queue, followQueue, totalFollows: followQueue.length, found: [], seen: new Set(), likedAt, affinity, repliedTo, repliedRoots, totalLikes: likes.length, mode: $("mode").value };
+    const run = state;
     await more();
+    loadMagic(run).then(() => run === state && render()).catch(() => {});
   } catch (e) {
     status(e.message, true);
   } finally {
@@ -306,6 +308,77 @@ function openLightbox(images, idx) {
   lb.hidden = false;
 }
 
+// "Magic" suggestions: posts you never saw or liked that people with your taste
+// did like. Collaborative filtering over public data: take your latest likes, find
+// who else liked them (getLikes), read those co-likers' own latest likes from
+// their PDSes, and keep what several of them liked that you haven't touched.
+// All three sizes are request-pacing choices, not limits on the data: SEEDS
+// getLikes calls, COLIKERS PDS reads (listRecords' own max is 100), and POOL
+// posts hydrated (4 getPosts calls) out of however many candidates turn up.
+const MAGIC_SEEDS = 12;
+const MAGIC_COLIKERS = 10;
+const MAGIC_LIKES_EACH = 100;
+const MAGIC_POOL = 100;
+
+async function loadMagic(run) {
+  const seeds = [...run.likedAt.keys()].filter((u) => didOf(u) !== run.did).slice(0, MAGIC_SEEDS);
+  const overlap = new Map(); // co-liker did -> how many of my seeds they liked
+  await Promise.all(seeds.map(async (uri) => {
+    try {
+      const r = await fetch(AV + "app.bsky.feed.getLikes?limit=100&uri=" + encodeURIComponent(uri));
+      if (!r.ok) return;
+      for (const l of (await r.json()).likes || []) if (l.actor.did !== run.did) overlap.set(l.actor.did, (overlap.get(l.actor.did) || 0) + 1);
+    } catch {}
+  }));
+  const colikers = [...overlap].sort((a, b) => b[1] - a[1]).slice(0, MAGIC_COLIKERS);
+  const votes = new Map(); // candidate post uri -> co-likers (weighted by overlap) who liked it
+  await Promise.all(colikers.map(async ([did, w]) => {
+    try {
+      const pds = await resolvePds(did);
+      if (!pds) return;
+      const r = await fetch(`${pds}/xrpc/com.atproto.repo.listRecords?repo=${encodeURIComponent(did)}&collection=app.bsky.feed.like&limit=${MAGIC_LIKES_EACH}`);
+      if (!r.ok) return;
+      for (const { value: v } of (await r.json()).records || []) {
+        const u = v.subject?.uri;
+        if (u && u.includes("/app.bsky.feed.post/")) votes.set(u, (votes.get(u) || 0) + w);
+      }
+    } catch {}
+  }));
+  const seen = new Set(run.found.map((i) => i.p.uri));
+  const cands = [...votes].filter(([u]) => !run.likedAt.has(u) && !seen.has(u) && didOf(u) !== run.did && !run.repliedTo.has(u) && !colikers.some(([d]) => d === didOf(u)))
+    .sort((a, b) => b[1] - a[1]).slice(0, MAGIC_POOL);
+  const out = [];
+  for (let i = 0; i < cands.length; i += HYDRATE_BATCH) {
+    const chunk = cands.slice(i, i + HYDRATE_BATCH);
+    try {
+      const r = await fetch(AV + "app.bsky.feed.getPosts?" + chunk.map(([u]) => "uris=" + encodeURIComponent(u)).join("&"));
+      if (!r.ok) continue;
+      const w = new Map(chunk);
+      for (const p of (await r.json()).posts) {
+        const it = run === state ? classify(p, null) : null;
+        if (it) out.push({ ...it, magic: true, votes: w.get(p.uri), score: it.score + Math.min(6, w.get(p.uri)) });
+      }
+    } catch {}
+  }
+  run.magic = out.sort((a, b) => b.score - a.score);
+}
+
+// One suggestion in the top three cards, a second further down the page when
+// the list is long enough. Slots are [index in the shown list, item].
+function pickMagic(n) {
+  const pool = state.magic.filter((m) => !hidden.has(m.p.uri) && !state.found.some((i) => i.p.uri === m.p.uri) && FILTERS[$("filter").value](m));
+  const slots = [];
+  if (pool[0]) slots.push([Math.min(1, n), pool[0]]);
+  if (pool[1] && n >= 8) slots.push([7, pool[1]]);
+  return slots;
+}
+
+function magicBanner(it) {
+  const d = el("div", "magicnote");
+  d.append(el("span", "wand", "🪄✨"), " you didn't see or like this skeet, but it's really similar to what you do like — surfacing it here");
+  return d;
+}
+
 const hasMedia = (p) => /images|video|external|recordWithMedia/.test(p.embed?.$type || "");
 const FILTERS = {
   all: () => true,
@@ -315,18 +388,9 @@ const FILTERS = {
   unanswered: (i) => i.p.replyCount === 0,
 };
 
-function render() {
-  const sort = $("sort").value;
-  const shown = state.found.filter((i) => !hidden.has(i.p.uri) && FILTERS[$("filter").value](i));
-  shown.sort(sort === "score" ? (a, b) => b.score - a.score || (a.likedAt < b.likedAt ? 1 : -1) : sort === "posted" ? (a, b) => (a.p.record.createdAt < b.p.record.createdAt ? 1 : -1) : (a, b) => ((a.likedAt || "") < (b.likedAt || "") ? 1 : -1));
-  $("bar").hidden = false;
-  $("count").textContent = shown.length + " almost-replies";
-  const list = $("list");
-  list.innerHTML = "";
-  if (!shown.length && state.found.length) list.append(el("div", "empty", "nothing matches this filter."));
-  for (const it of shown) {
+function card(it) {
     const p = it.p, rec = p.record;
-    const card = el("article", "item");
+    const card = el("article", "item" + (it.magic ? " magic" : ""));
     card.append(avatar(p.author));
     const body = el("div", "body");
     const head = el("div", "head");
@@ -352,8 +416,28 @@ function render() {
     acts.append(a, b);
     body.append(acts);
     card.append(body);
-    list.append(card);
-  }
+  if (!it.magic) return card;
+  const w = el("div", "magicwrap");
+  w.append(magicBanner(it), card);
+  return w;
+}
+
+function render() {
+  const sort = $("sort").value;
+  const shown = state.found.filter((i) => !hidden.has(i.p.uri) && FILTERS[$("filter").value](i));
+  shown.sort(sort === "score" ? (a, b) => b.score - a.score || (a.likedAt < b.likedAt ? 1 : -1) : sort === "posted" ? (a, b) => (a.p.record.createdAt < b.p.record.createdAt ? 1 : -1) : (a, b) => ((a.likedAt || "") < (b.likedAt || "") ? 1 : -1));
+  $("bar").hidden = false;
+  $("count").textContent = shown.length + " almost-replies";
+  const list = $("list");
+  list.innerHTML = "";
+  if (!shown.length && state.found.length) list.append(el("div", "empty", "nothing matches this filter."));
+  const magic = pickMagic(shown.length);
+  shown.forEach((it, i) => {
+    for (const [at, m] of magic) if (at === i) list.append(card(m));
+    list.append(card(it));
+  });
+  // A short list still gets its one top-three suggestion, after the last card.
+  for (const [at, m] of magic) if (at >= shown.length) list.append(card(m));
   const share = $("share");
   share.hidden = false;
   share.href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(`${shown.length} posts I almost replied to (and liked instead).\n\nhttps://almostfeed.bisks.net`);
