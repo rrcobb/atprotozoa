@@ -84,3 +84,40 @@ export function monthsPresent(active, current) {
   for (const e of active.values()) for (const v of Object.values(e.since)) s.add(monthKey(v));
   return [...s].sort().reverse();
 }
+
+// A, B, … Z, AA, AB, … for pack suffixes.
+export function blockLetter(i) {
+  let s = "";
+  for (i += 1; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+  return s;
+}
+
+// Packs for `rows` (from select()). Not split: one run of packs for everyone.
+// Split: accounts carrying the simcluster label go in "Cell Block A, B, …" and
+// accounts carrying only simcluster-friends go in "Visiting Hours A, B, …".
+// `title` is the month phrase, e.g. "December 2026" or "all time".
+export function planPacks(rows, { split, title, month, includeFriends }) {
+  const when = month === "all" ? "any time" : "in " + title;
+  const dids = (rs) => rs.map((r) => r.did);
+  if (!split) {
+    const parts = chunk(dids(rows));
+    return parts.map((d, i) => ({
+      name: `simcluster · ${title}` + (parts.length > 1 ? ` · ${i + 1}/${parts.length}` : ""),
+      description: `Accounts the mods.ver.ooo labeler marks as simcluster${includeFriends ? " or simcluster friends" : ""}, first labeled ${when}. Made with simpack.bisks.net.`,
+      dids: d,
+    }));
+  }
+  const groups = [
+    { rs: rows.filter((r) => r.member), base: "Cell Block", what: "simcluster" },
+    { rs: rows.filter((r) => !r.member), base: "Visiting Hours", what: "simcluster friends" },
+  ];
+  const out = [];
+  for (const g of groups) {
+    chunk(dids(g.rs)).forEach((d, i) => out.push({
+      name: `${g.base} ${blockLetter(i)} · ${title}`,
+      description: `Accounts the mods.ver.ooo labeler marks as ${g.what}, first labeled ${when}. Made with simpack.bisks.net.`,
+      dids: d,
+    }));
+  }
+  return out;
+}

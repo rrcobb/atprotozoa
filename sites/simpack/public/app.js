@@ -5,7 +5,7 @@
 
 import { getProfilesBatch } from "./lib/identity.js";
 import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
-import { fetchLabels, activeLabels, select, chunk, monthName, monthsPresent, LABEL_MEMBER, LABEL_FRIEND, PACK_SIZE } from "./lib/labels.js";
+import { fetchLabels, activeLabels, select, chunk, monthName, monthsPresent, planPacks, LABEL_MEMBER, LABEL_FRIEND, PACK_SIZE } from "./lib/labels.js";
 import { createStarterPacks } from "./lib/pack.js";
 
 const $ = (id) => document.getElementById(id);
@@ -58,28 +58,28 @@ $("ceeHook").addEventListener("click", () => {
   input.focus();
 });
 
+const split = () => $("split").checked;
+const withFriends = () => split() || $("friends").checked;
+
 function vals() {
-  return new Set($("friends").checked ? [LABEL_MEMBER, LABEL_FRIEND] : [LABEL_MEMBER]);
+  return new Set(withFriends() ? [LABEL_MEMBER, LABEL_FRIEND] : [LABEL_MEMBER]);
 }
 
 function packs() {
   const month = $("month").value;
   const title = month === "all" ? "all time" : monthName(month);
-  const parts = chunk(rows.map((r) => r.did), PACK_SIZE);
-  return parts.map((dids, i) => ({
-    name: `simcluster · ${title}` + (parts.length > 1 ? ` · ${i + 1}/${parts.length}` : ""),
-    description: `Accounts the mods.ver.ooo labeler marks as simcluster${$("friends").checked ? " or simcluster friends" : ""}, first labeled ${month === "all" ? "any time" : "in " + title}. Made with simpack.bisks.net.`,
-    dids,
-  }));
+  return planPacks(rows, { split: split(), title, month, includeFriends: withFriends() });
 }
 
 function refresh() {
   rows = select(active, vals(), $("month").value);
   $("count").textContent = rows.length.toLocaleString();
   $("countLabel").textContent = rows.length === 1 ? "account" : "accounts";
-  const n = Math.ceil(rows.length / PACK_SIZE);
+  $("friends").disabled = split();
+  if (split()) $("friends").checked = true;
+  const n = packs().length;
   $("packPlan").textContent = rows.length
-    ? `${n} starter pack${n === 1 ? "" : "s"} of up to ${PACK_SIZE} accounts.`
+    ? `${n} starter pack${n === 1 ? "" : "s"} of up to ${PACK_SIZE} accounts` + (split() ? ": Cell Block (simcluster) and Visiting Hours (friends)." : ".")
     : "nobody was first labeled in that month.";
   $("createBtn").disabled = !session || busy || !rows.length;
   renderPreview();
@@ -100,6 +100,7 @@ async function renderPreview() {
 
 $("month").addEventListener("change", refresh);
 $("friends").addEventListener("change", refresh);
+$("split").addEventListener("change", refresh);
 
 $("createBtn").addEventListener("click", async () => {
   if (!session || busy || !rows.length) return;

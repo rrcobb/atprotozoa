@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeLabels, select, chunk, fetchLabels, monthName, monthsPresent } from "../public/lib/labels.js";
+import { activeLabels, select, chunk, fetchLabels, monthName, monthsPresent, planPacks, blockLetter } from "../public/lib/labels.js";
 
 const L = (uri, val, cts, extra = {}) => ({ uri, val, cts, ...extra });
 
@@ -44,3 +44,13 @@ test("fetchLabels pages until the cursor is empty", async () => {
 });
 
 test("monthName", () => assert.equal(monthName("2026-12"), "December 2026"));
+
+test("split plans name cell blocks and visiting hours", () => {
+  const mk = (n, member) => Array.from({ length: n }, (_, i) => ({ did: `d${member}${i}`, since: "2026-12-01", member }));
+  const rows = [...mk(151, true), ...mk(2, false)];
+  const p = planPacks(rows, { split: true, title: "December 2026", month: "2026-12", includeFriends: true });
+  assert.deepEqual(p.map((x) => [x.name, x.dids.length]), [
+    ["Cell Block A · December 2026", 150], ["Cell Block B · December 2026", 1], ["Visiting Hours A · December 2026", 2]]);
+  assert.equal(planPacks(rows, { split: false, title: "t", month: "all", includeFriends: true }).length, 2);
+  assert.equal(blockLetter(26), "AA");
+});
