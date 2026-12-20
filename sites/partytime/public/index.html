@@ -342,6 +342,17 @@
       .modes button[aria-pressed="true"] { background: var(--gold-lt); color: #7a0a0a; }
       .modes small { display: block; font-weight: 400; opacity: 0.85; }
 
+      #fxCanvas { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+      #fxFlash { position: fixed; inset: 0; z-index: 59; pointer-events: none; opacity: 0; }
+      #fxFlash.go { animation: fxflash 0.9s ease-out; }
+      @keyframes fxflash { 0% { opacity: 1; } 100% { opacity: 0; } }
+      #fxToast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 61; pointer-events: none; background: rgba(0,0,0,.7); color: var(--gold-lt); border: 1px solid var(--gold-lt); border-radius: 999px; padding: 8px 18px; font-weight: 700; opacity: 0; transition: opacity 0.3s; }
+      #fxToast.on { opacity: 1; }
+      body.shake { animation: fxshake 0.6s; }
+      @keyframes fxshake { 0%, 100% { transform: none; } 15% { transform: translate(-8px, 5px); } 30% { transform: translate(7px, -6px); } 45% { transform: translate(-6px, -4px); } 60% { transform: translate(5px, 6px); } 80% { transform: translate(-3px, 2px); } }
+      .fxrow { text-align: center; margin: 6px 0; font-size: 0.85rem; color: var(--gold-lt); }
+      .fxrow button { font: inherit; cursor: pointer; background: transparent; color: var(--gold-lt); border: 1px solid var(--gold-lt); border-radius: 999px; padding: 3px 12px; margin-right: 8px; }
+      .statusband { cursor: pointer; }
       @media (prefers-reduced-motion: reduce) {
         .lantern, .coin, .marquee span, .statusband.party, .dragon { animation: none !important; }
       }
@@ -349,6 +360,8 @@
   </head>
   <body>
     <div id="fireworks"></div>
+    <div id="fxFlash"></div>
+    <div id="fxToast" role="status" aria-live="polite"></div>
     <div class="lanterns" id="lanternLayer"></div>
     <div class="coins" id="coinLayer"></div>
 
@@ -365,6 +378,8 @@
         <button type="button" id="modeQwen" data-mode="qwen" aria-pressed="true">🧧 qwen party time<small>22:00–08:00 UTC+8</small></button>
         <button type="button" id="modeDeepseek" data-mode="deepseek" aria-pressed="false">🐋 deepseek off-peak<small>18:00–09:00 &amp; 12:00–14:00 UTC+8</small></button>
       </div>
+
+      <div class="fxrow"><button type="button" id="soundBtn" aria-pressed="true">🔊 sound on</button> <span class="fxhint">click a button above (or the status band) for a surprise</span></div>
 
       <div class="clockcase">
         <div class="digits" id="clockDigits">--:--:--</div>
@@ -550,6 +565,7 @@
           try { localStorage.setItem("partytime-mode", mode); } catch (e) {}
           applyMode();
           tick();
+          playEffect(mode);
         })
       );
 
@@ -612,6 +628,205 @@
           "noopener"
         );
       });
+
+      // ---------- click effects: a dozen per mode, visual + synthesized sound ----------
+      const fxCanvas = document.createElement("canvas");
+      fxCanvas.id = "fxCanvas";
+      document.body.appendChild(fxCanvas);
+      const fctx = fxCanvas.getContext("2d");
+      function fxResize() { fxCanvas.width = window.innerWidth; fxCanvas.height = window.innerHeight; }
+      fxResize();
+      window.addEventListener("resize", fxResize);
+      const fxToast = document.getElementById("fxToast");
+      const flashEl = document.getElementById("fxFlash");
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const rnd = (a, b) => a + Math.random() * (b - a);
+      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+      let sprites = [];
+      let fxRunning = false;
+      function fxLoop() {
+        fctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+        sprites.forEach((s) => {
+          if (s.delay > 0) { s.delay--; return; }
+          s.x += s.vx; s.y += s.vy; s.vy += s.g; s.rot += s.vr; s.life -= s.decay;
+          if (s.ring) s.r += s.vr2;
+          fctx.globalAlpha = Math.max(0, Math.min(1, s.life));
+          if (s.ring) {
+            fctx.strokeStyle = s.color; fctx.lineWidth = 4;
+            fctx.beginPath(); fctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); fctx.stroke();
+          } else if (s.dot) {
+            fctx.fillStyle = s.color;
+            fctx.beginPath(); fctx.arc(s.x, s.y, s.size, 0, Math.PI * 2); fctx.fill();
+          } else {
+            fctx.save();
+            fctx.translate(s.x, s.y); fctx.rotate(s.rot);
+            fctx.font = s.size + "px sans-serif";
+            fctx.textAlign = "center"; fctx.textBaseline = "middle";
+            if (s.color) fctx.fillStyle = s.color;
+            fctx.fillText(s.t, 0, 0);
+            fctx.restore();
+          }
+        });
+        fctx.globalAlpha = 1;
+        sprites = sprites.filter((s) => s.life > 0);
+        if (sprites.length) requestAnimationFrame(fxLoop); else fxRunning = false;
+      }
+      function add(s) {
+        sprites.push(Object.assign({ x: 0, y: 0, vx: 0, vy: 0, g: 0, rot: 0, vr: 0, size: 32, life: 1, decay: 0.008, delay: 0 }, s));
+        if (!fxRunning) { fxRunning = true; requestAnimationFrame(fxLoop); }
+      }
+      const W = () => fxCanvas.width, H = () => fxCanvas.height;
+
+      // visual building blocks
+      function rain(glyphs, n, o = {}) {
+        for (let i = 0; i < n; i++) add({ t: pick(glyphs), x: rnd(0, W()), y: rnd(-H() * 0.4, -20), vx: rnd(-1, 1), vy: rnd(2, 6), g: 0.02, vr: rnd(-0.06, 0.06), size: rnd(26, 52), decay: o.decay || 0.004, delay: i * (o.stagger || 2), color: o.color });
+      }
+      function rise(glyphs, n, o = {}) {
+        for (let i = 0; i < n; i++) add({ t: pick(glyphs), x: rnd(0, W()), y: H() + 30, vx: rnd(-0.8, 0.8), vy: -rnd(2, 6), g: -0.01, vr: rnd(-0.03, 0.03), size: rnd(26, 56), decay: o.decay || 0.004, delay: i * (o.stagger || 3), color: o.color });
+      }
+      function fountain(glyphs, n, x, y, o = {}) {
+        for (let i = 0; i < n; i++) add({ t: pick(glyphs), x, y, vx: rnd(-6, 6), vy: -rnd(8, 17), g: 0.35, vr: rnd(-0.2, 0.2), size: rnd(24, 48), decay: 0.006, delay: i, color: o.color });
+      }
+      function explode(glyphs, n, x, y, o = {}) {
+        for (let i = 0; i < n; i++) {
+          const a = (Math.PI * 2 * i) / n, sp = rnd(3, 9);
+          add({ t: pick(glyphs), x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 0.08, vr: rnd(-0.15, 0.15), size: rnd(24, 44), decay: 0.01, color: o.color });
+        }
+      }
+      function sparks(colors, x, y, n = 50, delay = 0) {
+        for (let i = 0; i < n; i++) {
+          const a = (Math.PI * 2 * i) / n + rnd(0, 0.2), sp = rnd(2, 7);
+          add({ dot: true, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 0.06, size: rnd(1.6, 3.6), decay: rnd(0.008, 0.02), color: pick(colors), delay });
+        }
+      }
+      function rings(color, x, y, n = 3) {
+        for (let i = 0; i < n; i++) add({ ring: true, x, y, r: 4, vr2: 6, color, decay: 0.012, delay: i * 14 });
+      }
+      // one big glyph crossing the screen on an arc
+      function sweep(glyph, o = {}) {
+        const dir = o.dir || (Math.random() < 0.5 ? 1 : -1);
+        add({ t: glyph, x: dir > 0 ? -80 : W() + 80, y: o.y || H() * 0.6, vx: dir * (W() / 110), vy: o.vy || -5, g: o.g === undefined ? 0.09 : o.g, size: o.size || 110, rot: o.rot || 0, vr: o.vr || 0, decay: 0.0085 });
+      }
+      function flash(color) {
+        if (reduceMotion) return;
+        flashEl.style.background = color;
+        flashEl.classList.remove("go"); void flashEl.offsetWidth; flashEl.classList.add("go");
+      }
+      function shake() {
+        if (reduceMotion) return;
+        document.body.classList.remove("shake"); void document.body.offsetWidth; document.body.classList.add("shake");
+      }
+
+      // sound building blocks (WebAudio, nothing to download)
+      let actx = null;
+      let soundOn = true;
+      try { if (localStorage.getItem("partytime-sound") === "off") soundOn = false; } catch (e) {}
+      function audio() {
+        if (!soundOn) return null;
+        if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; actx = new AC(); }
+        if (actx.state === "suspended") actx.resume();
+        return actx;
+      }
+      function tone(f, dur, o = {}) {
+        const a = audio(); if (!a) return;
+        const t0 = a.currentTime + (o.at || 0);
+        const osc = a.createOscillator(), g = a.createGain();
+        osc.type = o.type || "sine";
+        osc.frequency.setValueAtTime(f, t0);
+        if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + dur);
+        const v = o.vol || 0.2;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(v, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        osc.connect(g).connect(a.destination);
+        osc.start(t0); osc.stop(t0 + dur + 0.05);
+      }
+      function noise(dur, o = {}) {
+        const a = audio(); if (!a) return;
+        const t0 = a.currentTime + (o.at || 0);
+        const buf = a.createBuffer(1, Math.max(1, Math.floor(a.sampleRate * dur)), a.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        const src = a.createBufferSource(); src.buffer = buf;
+        const fl = a.createBiquadFilter(); fl.type = o.filter || "lowpass";
+        fl.frequency.setValueAtTime(o.freq || 1200, t0);
+        if (o.to) fl.frequency.exponentialRampToValueAtTime(o.to, t0 + dur);
+        const g = a.createGain();
+        g.gain.setValueAtTime(o.vol || 0.3, t0);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(fl).connect(g).connect(a.destination);
+        src.start(t0);
+      }
+      const PENTA = [262, 294, 330, 392, 440, 523, 587, 659, 784, 880];
+      function arp(notes, step, o = {}) { notes.forEach((f, i) => tone(f, o.dur || 0.25, { at: i * step, type: o.type || "triangle", vol: o.vol || 0.18 })); }
+      function boom(at = 0) { noise(0.7, { at, freq: 900, to: 60, vol: 0.5 }); tone(90, 0.5, { at, to: 35, vol: 0.4 }); }
+      function gong() { [110, 164, 221, 277].forEach((f, i) => tone(f, 2.2, { vol: 0.14 - i * 0.02, type: i % 2 ? "sine" : "triangle" })); noise(0.25, { freq: 3000, vol: 0.15 }); }
+      function drum(at = 0, f = 140) { tone(f, 0.18, { at, to: f / 2.5, vol: 0.4 }); noise(0.05, { at, freq: 600, vol: 0.12 }); }
+      function pop(at = 0) { noise(0.07, { at, freq: 2500, filter: "highpass", vol: 0.35 }); }
+      function ping(f = 1100, at = 0) { tone(f, 1.4, { at, vol: 0.2 }); tone(f * 2, 0.9, { at, vol: 0.05 }); }
+      function coinSound(at = 0) { tone(988, 0.08, { at, type: "square", vol: 0.1 }); tone(1319, 0.5, { at: at + 0.08, type: "square", vol: 0.1 }); }
+
+      // ---------- qwen: bear mascot, 千问, thousand questions, party red & purple ----------
+      const QW = ["#b388ff", "#7c4dff", "#ffcb52", "#ff5252", "#ffe9a8"];
+      const QWEN_FX = [
+        { name: "🐻 bear rain", run() { rain(["🐻", "🧸", "🍯"], 36); arp([392, 523, 659, 784, 659, 523, 659, 784], 0.11); } },
+        { name: "❓ a thousand questions", run() { explode(["❓", "❔", "千", "问"], 40, W() / 2, H() / 2.4, { color: "#d1b3ff" }); tone(400, 0.35, { to: 800, type: "sine" }); tone(500, 0.3, { at: 0.4, to: 1000 }); tone(700, 0.2, { at: 0.8 }); } },
+        { name: "🟣 violet fireworks", run() { for (let i = 0; i < 6; i++) { sparks(QW, rnd(W() * 0.15, W() * 0.85), rnd(H() * 0.15, H() * 0.55), 56, i * 12); boom(i * 0.22); } flash("rgba(124,77,255,.35)"); } },
+        { name: "🐉 dragon dance", run() { for (let i = 0; i < 7; i++) sweep(i === 0 ? "🐲" : "🔥", { y: H() * 0.55, vy: -4, g: 0.07, size: i === 0 ? 130 : 70 }); [0, 0.3, 0.6, 0.9].forEach((t) => drum(t, 120)); gong(); } },
+        { name: "🧧 red envelope storm", run() { rain(["🧧", "🧧", "🪙", "💰"], 50, { stagger: 1 }); for (let i = 0; i < 8; i++) coinSound(i * 0.1); } },
+        { name: "🧨 firecracker string", run() { const x = W() * rnd(0.3, 0.7); for (let i = 0; i < 24; i++) { const px = x + rnd(-40, 40), py = H() * 0.2 + i * 14; sparks(["#ff5252", "#ffcb52", "#fff6de"], px, py, 10, i * 3); pop(i * 0.05); } explode(["🧨"], 12, x, H() * 0.4); } },
+        { name: "🏮 lantern lift-off", run() { rise(["🏮", "🏮", "✨"], 30); tone(260, 1.6, { to: 520, type: "sawtooth", vol: 0.07 }); tone(392, 1.6, { at: 0.2, to: 784, type: "sawtooth", vol: 0.05 }); arp([523, 587, 659, 784], 0.25, { type: "sine" }); } },
+        { name: "千 character cascade", run() { rain(["千", "问", "通", "义", "派", "对"], 44, { color: "#ffe9a8" }); [988, 1319, 1568, 1976].forEach((f, i) => ping(f, i * 0.12)); } },
+        { name: "🐾 paw print march", run() { for (let i = 0; i < 16; i++) { add({ t: "🐾", x: (i + 0.5) * (W() / 16), y: H() - 60 - (i % 2) * 40, size: 44, rot: i % 2 ? 0.3 : -0.3, decay: 0.006, delay: i * 5 }); drum(i * 0.083, i % 2 ? 100 : 130); } } },
+        { name: "🎊 purple confetti cannon", run() { fountain(["🎊", "🎉", "💜", "✨"], 50, W() * 0.15, H()); fountain(["🎊", "🎉", "💜", "✨"], 50, W() * 0.85, H()); pop(); pop(0.05); arp([523, 659, 784, 1047], 0.07, { type: "square", vol: 0.08 }); } },
+        { name: "🔔 gong shockwave", run() { rings("#ffcb52", W() / 2, H() / 2, 5); rings("#b388ff", W() / 2, H() / 2, 3); shake(); flash("rgba(255,203,82,.3)"); gong(); } },
+        { name: "8️⃣ lucky eight fountain", run() { fountain(["8", "88", "八"], 46, W() / 2, H() - 20, { color: "#ffcb52" }); arp([262, 330, 392, 523, 659, 784, 1047, 1319], 0.06, { type: "square", vol: 0.07 }); } },
+      ];
+
+      // ---------- deepseek: whale mascot, deep sea, 深度求索, off-peak discounts ----------
+      const DS = ["#4d8dff", "#82b1ff", "#00e5ff", "#e3f2fd", "#ffffff"];
+      const DEEPSEEK_FX = [
+        { name: "🐋 whale breach", run() { sweep("🐋", { y: H() * 0.85, vy: -14, g: 0.28, size: 150, rot: -0.3, vr: 0.012 }); fountain(["💦", "🫧"], 24, W() * 0.5, H() * 0.8); tone(120, 1.8, { to: 360, type: "sine", vol: 0.3 }); tone(180, 1.8, { at: 0.2, to: 300, vol: 0.2 }); noise(0.9, { at: 1, freq: 1800, to: 200, vol: 0.3 }); } },
+        { name: "🫧 bubble column", run() { rise(["🫧", "🫧", "🫧", "💙"], 50, { stagger: 2 }); for (let i = 0; i < 10; i++) tone(rnd(500, 1200), 0.12, { at: i * 0.12, to: rnd(1400, 2200), vol: 0.1 }); } },
+        { name: "🐟 school of fish", run() { for (let i = 0; i < 18; i++) sweep(pick(["🐟", "🐠", "🐡"]), { y: rnd(H() * 0.2, H() * 0.8), vy: 0, g: 0, size: rnd(36, 60), dir: 1 }); ping(1500); ping(1500, 0.7); } },
+        { name: "📡 sonar sweep", run() { rings("#00e5ff", W() / 2, H() / 2, 6); ping(880); ping(880, 0.9); ping(660, 1.8); } },
+        { name: "💦 splash zone", run() { fountain(["💦", "💧", "🌊"], 60, W() / 2, H()); noise(0.8, { freq: 4000, to: 300, vol: 0.4 }); } },
+        { name: "💸 off-peak discounts", run() { rain(["💸", "🏷️", "🪙", "-75%"], 44, { stagger: 1, color: "#9ff3c0" }); coinSound(); coinSound(0.12); coinSound(0.24); tone(220, 0.4, { at: 0.4, type: "sawtooth", vol: 0.05 }); } },
+        { name: "🌊 deep dive", run() { flash("rgba(0,40,120,.55)"); rise(["🫧", "🌊", "🐙", "🦑"], 26, { stagger: 4 }); [660, 523, 392, 330, 262, 196, 147].forEach((f, i) => tone(f, 0.5, { at: i * 0.18, type: "sine", vol: 0.16 })); } },
+        { name: "🪼 jellyfish drift", run() { rise(["🪼", "🪼", "✨", "🪼"], 22, { stagger: 6, decay: 0.003 }); [262, 330, 392, 494].forEach((f) => tone(f, 2.4, { type: "sine", vol: 0.07 })); [523, 659, 784].forEach((f, i) => ping(f, 0.4 + i * 0.35)); } },
+        { name: "鲸 character cascade", run() { rain(["鲸", "深", "度", "求", "索", "鱼"], 44, { color: "#82b1ff" }); [784, 988, 1175, 1568].forEach((f, i) => ping(f, i * 0.12)); } },
+        { name: "🌊 tidal wave", run() { for (let i = 0; i < 10; i++) sweep("🌊", { y: H() - 40 - (i % 3) * 50, vy: 0, g: 0, size: 120 + (i % 3) * 20, dir: 1 }); noise(1.6, { freq: 300, to: 3000, vol: 0.35 }); shake(); } },
+        { name: "🔵 abyssal fireworks", run() { for (let i = 0; i < 6; i++) { sparks(DS, rnd(W() * 0.15, W() * 0.85), rnd(H() * 0.15, H() * 0.55), 56, i * 12); boom(i * 0.22); } flash("rgba(77,141,255,.35)"); } },
+        { name: "🌙 off-peak lullaby", run() { flash("rgba(10,20,60,.5)"); for (let i = 0; i < 40; i++) add({ t: "✨", x: rnd(0, W()), y: rnd(0, H()), size: rnd(14, 34), decay: 0.006, delay: i * 2 }); add({ t: "🌙", x: W() * 0.8, y: H() * 0.2, size: 120, decay: 0.006 }); [523, 659, 784, 659, 523, 392, 523].forEach((f, i) => tone(f, 0.5, { at: i * 0.28, vol: 0.14 })); } },
+      ];
+
+      // shuffled deck per mode so a dozen clicks show all twelve before repeating
+      const decks = { qwen: [], deepseek: [] };
+      const FX = { qwen: QWEN_FX, deepseek: DEEPSEEK_FX };
+      let toastTimer = 0;
+      function playEffect(which) {
+        if (!decks[which].length) {
+          decks[which] = FX[which].slice();
+          for (let i = decks[which].length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [decks[which][i], decks[which][j]] = [decks[which][j], decks[which][i]]; }
+        }
+        const fx = decks[which].pop();
+        try { fx.run(); } catch (e) { console.error(e); }
+        fxToast.textContent = fx.name;
+        fxToast.classList.add("on");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => fxToast.classList.remove("on"), 2200);
+      }
+      const soundBtn = document.getElementById("soundBtn");
+      function showSound() { soundBtn.textContent = soundOn ? "🔊 sound on" : "🔇 sound off"; soundBtn.setAttribute("aria-pressed", String(soundOn)); }
+      soundBtn.addEventListener("click", () => {
+        soundOn = !soundOn;
+        try { localStorage.setItem("partytime-sound", soundOn ? "on" : "off"); } catch (e) {}
+        showSound();
+        if (soundOn) tone(880, 0.15);
+      });
+      showSound();
+      statusEl.addEventListener("click", () => playEffect(mode));
 
       applyMode();
       tick();
