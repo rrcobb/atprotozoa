@@ -1,4 +1,6 @@
 import { MISSIONS, buildMission } from "./levels.js";
+import { QUOTES } from "./quotes.js";
+import { AW, AH, drawAtlas, heightAt, metres, sites, distKm } from "./atlas.js";
 
 const W = 320, H = 200, TS = 64;
 const canvas = document.getElementById("view");
@@ -96,6 +98,14 @@ const SPR = {
     g.fillStyle = "#ffd166"; g.fillRect(26, 42, 12, 14);
     g.fillStyle = "#fff4c0"; g.fillRect(29, 44, 3, 10);
   }),
+  armor: makeSprite((g) => {
+    g.fillStyle = "#2f6f8f"; g.beginPath(); g.moveTo(18, 40); g.lineTo(46, 40); g.lineTo(42, 62); g.lineTo(22, 62); g.fill();
+    g.fillStyle = "#8fe0ff"; g.fillRect(28, 44, 8, 14);
+  }),
+  shotgun: makeSprite((g) => {
+    g.fillStyle = "#44525e"; g.fillRect(10, 52, 44, 6);
+    g.fillStyle = "#ff8a3c"; g.fillRect(10, 48, 20, 4); g.fillStyle = "#8a6a3c"; g.fillRect(38, 58, 14, 4);
+  }),
   wreck: makeSprite((g) => {
     g.fillStyle = "#26323d"; g.beginPath(); g.ellipse(32, 56, 22, 7, 0, 0, 7); g.fill();
     g.fillStyle = "#4a5d6e"; g.fillRect(16, 50, 10, 6); g.fillRect(34, 48, 12, 8);
@@ -126,6 +136,9 @@ const sfx = {
   fire: () => blip(900, 120, 0.14, "sawtooth", 0.07),
   hurt: () => blip(160, 50, 0.22, "sawtooth", 0.1),
   foeShot: () => blip(500, 200, 0.16, "square", 0.04),
+  boom: () => { blip(260, 40, 0.3, "sawtooth", 0.1); blip(90, 30, 0.35, "square", 0.08); },
+  empty: () => blip(200, 150, 0.05, "square", 0.04),
+  tick: () => blip(1400, 900, 0.03, "square", 0.03),
   die: () => blip(300, 40, 0.35, "triangle", 0.08),
   pick: () => blip(520, 1040, 0.12, "triangle", 0.06),
   win: () => { blip(440, 880, 0.3, "triangle"); setTimeout(() => blip(660, 1320, 0.4, "triangle"), 180); },
@@ -137,10 +150,18 @@ const STATS = {
   crawler: { hp: 3, r: 0.3, speed: 2.5, scale: 0.55 },
   warden: { hp: 45, r: 0.6, speed: 1.1, scale: 1.0 },
 };
-const SAVE_KEY = "icewar.mission";
-let state = "title"; // title | briefing | playing | paused | dead | done | victory
+const SAVE_KEY = "icewar.mission", TIME_KEY = "icewar.besttimes", SET_KEY = "icewar.settings";
+const DIFFS = { cadet: { dmg: 0.6, label: "cadet" }, trooper: { dmg: 1, label: "trooper" }, veteran: { dmg: 1.5, label: "veteran" } };
+const settings = Object.assign({ diff: "trooper", sens: 1 }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch { return {}; } })());
+if (!DIFFS[settings.diff]) settings.diff = "trooper";
+settings.sens = Math.min(3, Math.max(0.3, +settings.sens || 1));
+const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(settings));
+const bestTimes = (() => { try { return JSON.parse(localStorage.getItem(TIME_KEY)) || {}; } catch { return {}; } })();
+const WEAPONS = [{ name: "ARC PISTOL", cost: 1, cool: 0.28 }, { name: "BREACHER", cost: 3, cool: 0.85 }];
+let state = "title"; // title | atlas | loading | briefing | playing | paused | dead | done | victory
 let mi = 0, level = null, grid = null, N = 0;
-const player = { x: 1.5, y: 1.5, a: 0, hp: 100, ammo: 40, cool: 0, flash: 0, bob: 0 };
+const player = { x: 1.5, y: 1.5, a: 0, hp: 100, armor: 0, ammo: 40, cool: 0, flash: 0, bob: 0, weapon: 0, hasShotgun: false };
+let hitT = 0, hitKill = false, hurtSide = 0, showMap = false, explored = null, lastCell = -1, loadAt = 0, atlasSel = -1;
 let foes = [], items = [], time = 0, kills = 0, totalFoes = 0, hurtT = 0, msgT = 0, lastNoise = -9, missionTime = 0, locked = false;
 const keys = {};
 
@@ -186,7 +207,9 @@ function loadMission(i) {
   level = buildMission(i);
   grid = level.grid; N = level.n;
   player.x = level.start[0]; player.y = level.start[1];
-  player.a = 0; player.hp = 100; player.ammo = 40; player.cool = 0; player.flash = 0;
+  player.a = 0; player.hp = 100; player.armor = 0; player.ammo = 40; player.cool = 0; player.flash = 0;
+  player.hasShotgun = i > 1; player.weapon = player.hasShotgun ? 1 : 0; // the breacher is a pickup on mission 2 and carries on from there
+  explored = new Uint8Array(N * N); lastCell = -1; showMap = false; hitT = 0;
   foes = []; items = [];
   for (const e of level.ents) {
     if (STATS[e.type]) foes.push({ ...e, hp: STATS[e.type].hp, state: 0, cool: 1, flash: 0, dead: false, ph: Math.random() * 6 });
@@ -201,6 +224,11 @@ function loadMission(i) {
 function say(t) { const m = $("msg"); m.textContent = t; m.classList.add("on"); msgT = 2.6; }
 const best = () => Math.min(MISSIONS.length - 1, +(localStorage.getItem(SAVE_KEY) || 0) || 0);
 
+const rankFor = (frac, t, par) => { const pts = frac * 50 + Math.min(1, par / Math.max(1, t)) * 50; return pts >= 92 ? "S" : pts >= 75 ? "A" : pts >= 55 ? "B" : "C"; };
+function settingsHTML() {
+  return `<div class="row">${Object.keys(DIFFS).map((k) => `<button data-diff="${k}" class="${settings.diff === k ? "main" : ""}">${DIFFS[k].label}</button>`).join("")}</div>
+    <p class="small">mouse sensitivity <input type="range" id="sens" min="0.3" max="3" step="0.1" value="${settings.sens}"></p>`;
+}
 function setState(s) { state = s; renderOverlay(); }
 function renderOverlay() {
   const ov = $("overlay"), body = $("ovBody");
@@ -211,35 +239,111 @@ function renderOverlay() {
   if (state === "title") {
     const b = best();
     body.innerHTML = `<h1>ICE WAR</h1><p>Europa, 2147. The shell is thin, the ocean is below, and something has been waiting under the ice.</p>
-      <p class="small">single-player campaign · 5 missions</p>
-      <div class="row"><button class="main" data-act="start" data-m="0">new campaign</button>${b > 0 ? `<button data-act="start" data-m="${b}">continue: mission ${b + 1}</button>` : ""}</div>
-      <p class="small">WASD move/strafe · ←/→ or mouse turn · click or space fire · esc pause</p>`;
-  } else if (state === "briefing") {
+      <p class="small">single-player campaign · ${MISSIONS.length} missions</p>
+      <div class="row"><button class="main" data-act="start" data-m="0">new campaign</button>${b > 0 ? `<button data-act="start" data-m="${b}">continue: mission ${b + 1}</button>` : ""}<button data-act="atlas">europa atlas</button></div>
+      ${settingsHTML()}
+      <p class="small">WASD move/strafe · shift sprint · ←/→ or mouse turn · click or space fire · 1/2 weapon · tab map · esc pause</p>`;
+  } else if (state === "atlas") {
+    body.innerHTML = `<h2>EUROPA ATLAS</h2>
+      <canvas id="atlas" width="${AW}" height="${AH}"></canvas>
+      <div class="row tight"><button data-at="mode">imagery</button><button data-at="grid">grid</button><button data-at="names">names</button><button data-at="ruler">ruler</button></div>
+      <p class="small" id="atRead">hover the map · click a site</p><p id="atInfo"></p>
+      <div class="row"><button data-act="title">back</button></div>`;
+    atlasUI();
+  } else if (state === "loading") {
+    const q = QUOTES[loadQuote];
     body.innerHTML = `<h2>MISSION ${mi + 1} / ${MISSIONS.length}</h2><h1 style="font-size:clamp(18px,4.5vw,40px);letter-spacing:.15em">${m.name}</h1>
-      <p class="small">${m.place}</p><p>${m.brief}</p><p class="small">${m.drones + m.crawlers + m.boss} hostiles · find the green hatch</p>
+      <p class="quote">“${q.t}”</p><p class="small">${q.by}${q.note ? " — " + q.note : ""}</p>
+      <div class="bar"><i id="loadBar"></i></div>
+      <div class="row"><button data-act="skip">skip</button></div>`;
+  } else if (state === "briefing") {
+    const lat = Math.abs(m.lat) + (m.lat < 0 ? "°S" : "°N"), lon = m.lon + "°W";
+    body.innerHTML = `<h2>MISSION ${mi + 1} / ${MISSIONS.length}</h2><h1 style="font-size:clamp(18px,4.5vw,40px);letter-spacing:.15em">${m.name}</h1>
+      <p class="small">${m.place} · ${lat} ${lon} · par ${m.par}s${bestTimes[mi] ? " · best " + bestTimes[mi] + "s" : ""}</p>
+      <canvas id="miniAtlas" width="${AW}" height="${AH}"></canvas>
+      <p>${m.brief}</p><p class="small">${m.drones + m.crawlers + m.boss} hostiles · find the green hatch</p>
       <div class="row"><button class="main" data-act="deploy">deploy</button></div>`;
+    drawAtlas($("miniAtlas"), { mode: "imagery", opacity: 1, current: mi, unlocked: mi, names: false, grid: true });
   } else if (state === "paused") {
-    body.innerHTML = `<h2>PAUSED</h2><div class="row"><button class="main" data-act="resume">resume</button><button data-act="restart">restart mission</button></div>`;
+    body.innerHTML = `<h2>PAUSED</h2><div class="row"><button class="main" data-act="resume">resume</button><button data-act="restart">restart mission</button></div>${settingsHTML()}`;
   } else if (state === "dead") {
     body.innerHTML = `<h1 style="color:#ff6a5c;text-shadow:0 0 20px #a22">K.I.A.</h1><p>The ice keeps what it takes. Mission ${mi + 1}: ${m.name}.</p>
       <div class="row"><button class="main" data-act="restart">retry mission</button>${share(`I died on mission ${mi + 1} of ICE WAR (${m.name}) on Europa.`)}</div>`;
   } else if (state === "done") {
-    body.innerHTML = `<h2>MISSION ${mi + 1} COMPLETE</h2><p>${kills}/${totalFoes} hostiles down · ${Math.round(missionTime)}s · ${Math.round(player.hp)}% health</p>
-      <div class="row"><button class="main" data-act="next">next mission</button></div>`;
+    const t = Math.round(missionTime), rank = rankFor(kills / Math.max(1, totalFoes), missionTime, m.par);
+    body.innerHTML = `<h2>MISSION ${mi + 1} COMPLETE</h2><h1 class="rank">${rank}</h1><p>${kills}/${totalFoes} hostiles down · ${t}s (par ${m.par}s) · ${Math.round(player.hp)}% health</p>
+      <div class="row"><button class="main" data-act="next">next mission</button>${share(`ICE WAR mission ${mi + 1} (${m.name}): rank ${rank}, ${t}s.`)}</div>`;
   } else if (state === "victory") {
-    body.innerHTML = `<h1>THE OCEAN</h1><p>The Warden is scrap and the hatch is open. Beneath you, Europa's ocean waits, black and enormous. The ice war is over.</p>
-      <div class="row"><button class="main" data-act="start" data-m="0">play again</button>${share("I ended the ICE WAR on Europa. All five missions cleared.")}</div>`;
+    body.innerHTML = `<h1>THE OCEAN</h1><p>The Warden is scrap and the hatch is open. Beneath you, Europa's ocean waits, black and enormous. The ice war is over.</p><p class="small">Science Forever.</p>
+      <div class="row"><button class="main" data-act="start" data-m="0">play again</button>${share(`I ended the ICE WAR on Europa. All ${MISSIONS.length} missions cleared.`)}</div>`;
   }
+}
+
+// ---------- atlas screen (after eu.mino.mobi/map) ----------
+const atlas = { mode: "imagery", grid: true, names: true, ruler: false, pts: [] };
+function atlasUI() {
+  const cv = $("atlas");
+  const draw = () => drawAtlas(cv, { mode: atlas.mode, opacity: 0.85, current: atlasSel, unlocked: best(), names: atlas.names, grid: atlas.grid, ruler: atlas.pts });
+  const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * AW, y: ((e.clientY - r.top) / r.height) * AH }; };
+  draw();
+  for (const b of $("ovBody").querySelectorAll("button[data-at]")) {
+    const k = b.dataset.at;
+    b.classList.toggle("main", k === "mode" ? atlas.mode === "elevation" : !!atlas[k]);
+    if (k === "mode") b.textContent = atlas.mode;
+    b.onclick = () => {
+      if (k === "mode") atlas.mode = atlas.mode === "imagery" ? "elevation" : "imagery"; else atlas[k] = !atlas[k];
+      if (k === "ruler") atlas.pts = [];
+      b.classList.toggle("main", k === "mode" ? atlas.mode === "elevation" : !!atlas[k]);
+      if (k === "mode") b.textContent = atlas.mode;
+      draw();
+    };
+  }
+  cv.onmousemove = (e) => {
+    const p = at(e), lat = Math.round(90 - p.y), lon = Math.round((360 - p.x) % 360);
+    $("atRead").textContent = `${Math.abs(lat)}°${lat < 0 ? "S" : "N"} ${lon}°W · local height ${metres(heightAt(p.x, p.y))} m`;
+  };
+  cv.onclick = (e) => {
+    const p = at(e);
+    if (atlas.ruler) {
+      atlas.pts = atlas.pts.length >= 2 ? [p] : [...atlas.pts, p];
+      if (atlas.pts.length === 2) $("atInfo").textContent = `distance ${Math.round(distKm(atlas.pts[0], atlas.pts[1]))} km along the surface`;
+      draw(); return;
+    }
+    let pick = -1, bd = 10;
+    for (const s of sites()) { const d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; pick = s.i; } }
+    atlasSel = pick; draw();
+    if (pick < 0) { $("atInfo").textContent = ""; return; }
+    const m = MISSIONS[pick], open = pick <= best();
+    $("atInfo").innerHTML = `<b>${m.name}</b> — ${m.place}<br><span class="small">${open ? m.brief : "locked: clear the earlier missions first"}</span>${open ? `<div class="row"><button class="main" data-act="start" data-m="${pick}">deploy here</button></div>` : ""}`;
+  };
+}
+let loadQuote = 0;
+function beginLoad(i) {
+  loadMission(i);
+  loadQuote = Math.floor(Math.random() * QUOTES.length);
+  loadAt = performance.now();
+  setState("loading");
 }
 $("overlay").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]");
   if (!b) return;
   audio();
   const act = b.dataset.act;
-  if (act === "start") { loadMission(+b.dataset.m); setState("briefing"); }
+  if (act === "start") { beginLoad(+b.dataset.m); }
+  else if (act === "atlas") { atlasSel = -1; setState("atlas"); }
+  else if (act === "title") { setState("title"); }
+  else if (act === "skip") { setState("briefing"); }
   else if (act === "deploy" || act === "resume") { play(); }
   else if (act === "restart") { loadMission(mi); play(); }
-  else if (act === "next") { loadMission(mi + 1); setState("briefing"); }
+  else if (act === "next") { beginLoad(mi + 1); }
+});
+$("overlay").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-diff]");
+  if (!b) return;
+  settings.diff = b.dataset.diff; saveSettings(); renderOverlay();
+});
+$("overlay").addEventListener("input", (e) => {
+  if (e.target.id === "sens") { settings.sens = +e.target.value; saveSettings(); }
 });
 function play() {
   keys.fire = false;
@@ -248,6 +352,8 @@ function play() {
 }
 function finishMission() {
   sfx.win();
+  const t = Math.round(missionTime);
+  if (!bestTimes[mi] || t < bestTimes[mi]) { bestTimes[mi] = t; localStorage.setItem(TIME_KEY, JSON.stringify(bestTimes)); }
   if (mi + 1 >= MISSIONS.length) { localStorage.setItem(SAVE_KEY, "0"); exitLock(); setState("victory"); return; }
   localStorage.setItem(SAVE_KEY, String(mi + 1));
   exitLock(); setState("done");
@@ -255,9 +361,16 @@ function finishMission() {
 function exitLock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
 // ---------- input ----------
-const KEYMAP = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "strafeL", KeyD: "strafeR", ArrowLeft: "left", ArrowRight: "right", Space: "fire", ControlLeft: "fire" };
+const KEYMAP = { KeyW: "up", ArrowUp: "up", KeyS: "down", ArrowDown: "down", KeyA: "strafeL", KeyD: "strafeR", ArrowLeft: "left", ArrowRight: "right", Space: "fire", ControlLeft: "fire", ShiftLeft: "sprint", ShiftRight: "sprint" };
 addEventListener("keydown", (e) => {
   if (e.code === "Escape" && state === "playing") { exitLock(); setState("paused"); return; }
+  if (state === "playing" && !e.repeat) {
+    if (e.code === "Tab" || e.code === "KeyM") { showMap = !showMap; e.preventDefault(); sfx.tick(); return; }
+    if (e.code === "Digit1") { selectWeapon(0); return; }
+    if (e.code === "Digit2") { selectWeapon(1); return; }
+    if (e.code === "KeyQ") { selectWeapon(player.weapon ? 0 : 1); return; }
+  }
+  if (state === "loading" && (e.code === "Space" || e.code === "Enter")) { setState("briefing"); return; }
   const k = KEYMAP[e.code];
   if (k) { keys[k] = true; if (state === "playing") e.preventDefault(); }
 });
@@ -267,7 +380,7 @@ document.addEventListener("pointerlockchange", () => {
   locked = document.pointerLockElement === canvas;
   if (!locked && state === "playing" && !("ontouchstart" in window)) setState("paused");
 });
-document.addEventListener("mousemove", (e) => { if (locked && state === "playing") player.a += e.movementX * 0.0025; });
+document.addEventListener("mousemove", (e) => { if (locked && state === "playing") player.a += e.movementX * 0.0025 * settings.sens; });
 canvas.addEventListener("mousedown", (e) => {
   if (state !== "playing") return;
   if (!locked && !("ontouchstart" in window)) canvas.requestPointerLock?.();
@@ -278,6 +391,8 @@ if ("ontouchstart" in window) {
   $("touch").classList.add("on");
   for (const b of $("touch").querySelectorAll("button")) {
     const k = b.dataset.k;
+    if (k === "map") { b.addEventListener("touchstart", (e) => { showMap = !showMap; e.preventDefault(); }, { passive: false }); continue; }
+    if (k === "swap") { b.addEventListener("touchstart", (e) => { selectWeapon(player.weapon ? 0 : 1); e.preventDefault(); }, { passive: false }); continue; }
     b.addEventListener("touchstart", (e) => { keys[k] = true; e.preventDefault(); }, { passive: false });
     const up = () => { keys[k] = false; };
     b.addEventListener("touchend", up); b.addEventListener("touchcancel", up);
@@ -285,17 +400,21 @@ if ("ontouchstart" in window) {
 }
 
 // ---------- simulation ----------
-function hurt(d) {
+function selectWeapon(w) {
+  if (w === 1 && !player.hasShotgun) { say("no breacher yet — find one on mission 2"); return; }
+  if (player.weapon !== w) { player.weapon = w; player.cool = 0.2; sfx.tick(); }
+}
+function hurt(d, src) {
+  d *= DIFFS[settings.diff].dmg;
+  if (player.armor > 0) { const a = Math.min(player.armor, d * 0.5); player.armor -= a; d -= a; }
   player.hp -= d; hurtT = 0.35; sfx.hurt();
+  if (src) { let rel = Math.atan2(src.y - player.y, src.x - player.x) - player.a; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); hurtSide = Math.sin(rel); }
   if (player.hp <= 0) { player.hp = 0; exitLock(); sfx.die(); setState("dead"); }
 }
-function fire() {
-  if (player.cool > 0) return;
-  if (player.ammo <= 0) { say("out of cells"); player.cool = 0.4; return; }
-  player.ammo--; player.cool = 0.28; player.flash = 0.1; sfx.fire(); lastNoise = time;
-  const dx = Math.cos(player.a), dy = Math.sin(player.a);
-  const wall = cast(player.x, player.y, dx, dy);
-  let target = null, bestAlong = wall;
+// one hitscan ray from the player at angle offset `off`; returns the foe hit (or null)
+function shootRay(off, dmg, range) {
+  const dx = Math.cos(player.a + off), dy = Math.sin(player.a + off);
+  let bestAlong = Math.min(cast(player.x, player.y, dx, dy), range), target = null;
   for (const f of foes) {
     if (f.dead) continue;
     const rx = f.x - player.x, ry = f.y - player.y;
@@ -304,13 +423,25 @@ function fire() {
     if (Math.abs(rx * dy - ry * dx) < STATS[f.type].r) { target = f; bestAlong = along; }
   }
   if (target) {
-    target.hp -= 2 + (Math.random() < 0.5 ? 1 : 0);
-    target.state = 1; target.pain = 0.12;
-    if (target.hp <= 0) {
-      target.dead = true; kills++; sfx.die();
+    target.hp -= dmg; target.state = 1; target.pain = 0.12; hitT = 0.14;
+    if (target.hp <= 0 && !target.dead) {
+      target.dead = true; kills++; sfx.die(); hitKill = true;
       if (target.type === "warden") say("the Ice Warden falls — the hatch unseals");
     }
   }
+  return target;
+}
+function fire() {
+  if (player.cool > 0) return;
+  const w = WEAPONS[player.weapon];
+  if (player.ammo < w.cost) {
+    if (player.weapon === 1 && player.ammo > 0) { say("not enough cells for the breacher"); } else say("out of cells");
+    sfx.empty(); player.cool = 0.4; return;
+  }
+  player.ammo -= w.cost; player.cool = w.cool; player.flash = player.weapon ? 0.16 : 0.1; lastNoise = time;
+  hitKill = false;
+  if (player.weapon === 0) { sfx.fire(); shootRay(0, 2 + (Math.random() < 0.5 ? 1 : 0), 99); }
+  else { sfx.boom(); for (let i = 0; i < 7; i++) shootRay((Math.random() - 0.5) * 0.28, 1, 7); }
 }
 function updateFoe(f, dt) {
   const st = STATS[f.type];
@@ -324,7 +455,7 @@ function updateFoe(f, dt) {
   let mx = 0, my = 0;
   if (f.type === "crawler") {
     if (d > 0.8) { mx = ux; my = uy; }
-    if (d < 1.0 && f.cool <= 0) { f.cool = 0.7; hurt(8 + Math.random() * 5); }
+    if (d < 1.0 && f.cool <= 0) { f.cool = 0.7; hurt(8 + Math.random() * 5, f); }
   } else {
     const want = f.type === "warden" ? 4.5 : 5;
     const sw = Math.sin(time * 1.3 + f.ph) * 0.6;
@@ -334,7 +465,7 @@ function updateFoe(f, dt) {
       f.cool = f.type === "warden" ? 0.55 + Math.random() * 0.3 : 1.1 + Math.random() * 0.8;
       f.flash = 0.18; sfx.foeShot();
       const acc = Math.min(0.8, Math.max(0.25, 0.85 - d * 0.05));
-      if (Math.random() < acc) hurt(f.type === "warden" ? 9 + Math.random() * 7 : 5 + Math.random() * 6);
+      if (Math.random() < acc) hurt(f.type === "warden" ? 9 + Math.random() * 7 : 5 + Math.random() * 6, f);
     }
   }
   const l = Math.hypot(mx, my) || 1;
@@ -344,11 +475,12 @@ function update(dt) {
   time += dt; missionTime += dt;
   if (msgT > 0 && (msgT -= dt) <= 0) $("msg").classList.remove("on");
   if (hurtT > 0) hurtT -= dt;
+  if (hitT > 0) hitT -= dt;
   player.cool -= dt; player.flash -= dt;
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   player.a += turn * 2.4 * dt;
   const fw = (keys.up ? 1 : 0) - (keys.down ? 1 : 0), sd = (keys.strafeR ? 1 : 0) - (keys.strafeL ? 1 : 0);
-  const sp = 3.2 * dt, ca = Math.cos(player.a), sa = Math.sin(player.a);
+  const sp = (keys.sprint && fw > 0 ? 4.8 : 3.2) * dt, ca = Math.cos(player.a), sa = Math.sin(player.a);
   let mx = fw * ca - sd * sa, my = fw * sa + sd * ca;
   const l = Math.hypot(mx, my);
   if (l > 0) { tryMove(player, (mx / l) * sp, (my / l) * sp, 0.25); player.bob += dt * 9; }
@@ -357,6 +489,8 @@ function update(dt) {
   for (const it of items) {
     if (it.taken || Math.hypot(it.x - player.x, it.y - player.y) > 0.6) continue;
     if (it.type === "medkit" && player.hp < 100) { it.taken = true; player.hp = Math.min(100, player.hp + 30); say("+30 health"); sfx.pick(); }
+    if (it.type === "armor" && player.armor < 100) { it.taken = true; player.armor = Math.min(100, player.armor + 40); say("+40 armor"); sfx.pick(); }
+    if (it.type === "shotgun") { it.taken = true; player.hasShotgun = true; player.weapon = 1; player.ammo += 8; say("breacher acquired — press 1/2 to switch"); sfx.pick(); }
     if (it.type === "ammo") { it.taken = true; player.ammo += 15; say("+15 cells"); sfx.pick(); }
   }
   // exit hatch
@@ -366,11 +500,40 @@ function update(dt) {
     if (wardenUp) { if (msgT <= 0) say("the hatch is sealed — the Warden still stands"); }
     else { finishMission(); return; }
   }
-  $("hp").textContent = `HP ${Math.ceil(player.hp)}`;
-  $("ammo").textContent = `CELLS ${player.ammo}`;
+  $("hp").textContent = `HP ${Math.ceil(player.hp)}${player.armor > 0 ? ` · ARM ${Math.ceil(player.armor)}` : ""}`;
+  $("ammo").textContent = `${WEAPONS[player.weapon].name} · CELLS ${player.ammo}`;
+  const cell = Math.floor(player.y) * N + Math.floor(player.x);
+  if (cell !== lastCell) { lastCell = cell; reveal(); }
   $("mission").textContent = `M${mi + 1} ${MISSIONS[mi].name.toUpperCase()}`;
   $("foes").textContent = `HOSTILES ${totalFoes - kills}`;
   $("hurt").style.opacity = hurtT > 0 ? Math.min(1, hurtT * 3) : 0;
+}
+
+// cells within 5 of the player with a clear line to their centre count as seen
+function reveal() {
+  const px0 = Math.floor(player.x), py0 = Math.floor(player.y);
+  for (let y = Math.max(0, py0 - 5); y <= Math.min(N - 1, py0 + 5); y++) for (let x = Math.max(0, px0 - 5); x <= Math.min(N - 1, px0 + 5); x++) {
+    if (explored[y * N + x]) continue;
+    const dx = x + 0.5 - player.x, dy = y + 0.5 - player.y, d = Math.hypot(dx, dy);
+    if (d < 1.2 || (d < 5.5 && cast(player.x, player.y, dx / d, dy / d) >= d - 0.6)) explored[y * N + x] = 1;
+  }
+}
+function drawMap() {
+  const cs = Math.max(2, Math.floor(180 / N)), ox = Math.floor((W - N * cs) / 2), oy = Math.floor((H - N * cs) / 2);
+  ctx.fillStyle = "rgba(2,10,20,.78)"; ctx.fillRect(0, 0, W, H);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!explored[y * N + x]) continue;
+    const t = grid[y][x];
+    ctx.fillStyle = t === 0 ? "#12304a" : t === 3 ? "#37ff9a" : t === 2 ? "#8a5a3c" : "#7fb8d9";
+    ctx.fillRect(ox + x * cs, oy + y * cs, cs, cs);
+  }
+  for (const it of items) if (!it.taken && explored[Math.floor(it.y) * N + Math.floor(it.x)]) { ctx.fillStyle = it.type === "medkit" ? "#ff6a5c" : it.type === "ammo" ? "#ffd166" : "#8fe0ff"; ctx.fillRect(ox + Math.floor(it.x * cs) - 1, oy + Math.floor(it.y * cs) - 1, 3, 3); }
+  const px = ox + player.x * cs, py = oy + player.y * cs;
+  ctx.fillStyle = "#fff"; ctx.beginPath();
+  ctx.moveTo(px + Math.cos(player.a) * 4, py + Math.sin(player.a) * 4);
+  ctx.lineTo(px + Math.cos(player.a + 2.5) * 3, py + Math.sin(player.a + 2.5) * 3);
+  ctx.lineTo(px + Math.cos(player.a - 2.5) * 3, py + Math.sin(player.a - 2.5) * 3); ctx.fill();
+  ctx.fillStyle = "#9fd4f0"; ctx.font = "8px ui-monospace, monospace"; ctx.fillText(`${MISSIONS[mi].place.toUpperCase()}  [TAB] close`, 4, 10);
 }
 
 // ---------- rendering ----------
@@ -438,18 +601,36 @@ function render() {
   // weapon
   const bob = Math.sin(player.bob) * 3, kick = player.flash > 0 ? 6 : 0;
   const wx = W / 2 + 40 + Math.cos(player.bob * 0.5) * 3, wy = H - 34 + Math.abs(bob) + kick;
-  ctx.fillStyle = "#1a2530"; ctx.beginPath(); ctx.moveTo(wx - 28, H); ctx.lineTo(wx - 8, wy); ctx.lineTo(wx + 8, wy); ctx.lineTo(wx + 34, H); ctx.fill();
-  ctx.fillStyle = "#3a5266"; ctx.fillRect(wx - 7, wy - 10, 14, 12);
-  ctx.fillStyle = player.flash > 0 ? "#fff" : "#ff8a3c"; ctx.fillRect(wx - 3, wy - 14, 6, 6);
-  if (player.flash > 0) {
-    const g = ctx.createRadialGradient(wx, wy - 14, 1, wx, wy - 14, 26);
-    g.addColorStop(0, "rgba(255,230,160,.9)"); g.addColorStop(1, "rgba(255,120,40,0)");
-    ctx.fillStyle = g; ctx.fillRect(wx - 30, wy - 44, 60, 60);
+  if (player.weapon === 1) {
+    ctx.fillStyle = "#222c36"; ctx.beginPath(); ctx.moveTo(wx - 34, H); ctx.lineTo(wx - 12, wy + 4); ctx.lineTo(wx + 12, wy + 4); ctx.lineTo(wx + 40, H); ctx.fill();
+    ctx.fillStyle = "#4a6276"; ctx.fillRect(wx - 11, wy - 12, 9, 16); ctx.fillRect(wx + 2, wy - 12, 9, 16);
+    ctx.fillStyle = player.flash > 0 ? "#fff" : "#c9632a"; ctx.fillRect(wx - 10, wy - 16, 7, 5); ctx.fillRect(wx + 3, wy - 16, 7, 5);
+  } else {
+    ctx.fillStyle = "#1a2530"; ctx.beginPath(); ctx.moveTo(wx - 28, H); ctx.lineTo(wx - 8, wy); ctx.lineTo(wx + 8, wy); ctx.lineTo(wx + 34, H); ctx.fill();
+    ctx.fillStyle = "#3a5266"; ctx.fillRect(wx - 7, wy - 10, 14, 12);
+    ctx.fillStyle = player.flash > 0 ? "#fff" : "#ff8a3c"; ctx.fillRect(wx - 3, wy - 14, 6, 6);
   }
+  if (player.flash > 0) {
+    const g = ctx.createRadialGradient(wx, wy - 14, 1, wx, wy - 14, player.weapon ? 40 : 26);
+    g.addColorStop(0, "rgba(255,230,160,.9)"); g.addColorStop(1, "rgba(255,120,40,0)");
+    ctx.fillStyle = g; ctx.fillRect(wx - 44, wy - 58, 88, 74);
+  }
+  // damage direction: a red edge on the side the hit came from
+  if (hurtT > 0 && Math.abs(hurtSide) > 0.25) {
+    const rgt = hurtSide > 0, a = Math.min(1, hurtT * 3) * 0.7;
+    const g = ctx.createLinearGradient(rgt ? W : 0, 0, rgt ? W - 40 : 40, 0);
+    g.addColorStop(0, `rgba(255,40,30,${a})`); g.addColorStop(1, "rgba(255,40,30,0)");
+    ctx.fillStyle = g; ctx.fillRect(rgt ? W - 40 : 0, 0, 40, H);
+  }
+  if (showMap && explored) drawMap();
   // crosshair
   ctx.fillStyle = "rgba(255,255,255,.75)";
   ctx.fillRect(W / 2 - 4, H / 2, 3, 1); ctx.fillRect(W / 2 + 2, H / 2, 3, 1);
   ctx.fillRect(W / 2, H / 2 - 4, 1, 3); ctx.fillRect(W / 2, H / 2 + 2, 1, 3);
+  if (hitT > 0) { // hit marker; red on a kill
+    ctx.fillStyle = hitKill ? "#ff4a3a" : "#fff"; const o = hitKill ? 7 : 5;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.fillRect(W / 2 + sx * o - 1, H / 2 + sy * o - 1, 2, 2); ctx.fillRect(W / 2 + sx * (o - 2) - 1, H / 2 + sy * (o - 2) - 1, 2, 2); }
+  }
 }
 
 let last = performance.now();
@@ -457,6 +638,11 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (state === "playing") update(dt);
+  if (state === "loading") {
+    const t = (now - loadAt) / 3400, bar = $("loadBar");
+    if (bar) bar.style.width = Math.min(100, t * 100) + "%";
+    if (t >= 1) setState("briefing");
+  }
   if (level) render();
   requestAnimationFrame(frame);
 }
