@@ -10,6 +10,7 @@ import { QUOTES } from "./quotes.js";
 import {
   WEAPONS, WEAPON_IDS, GRAVITY, EYE, DIFFICULTY, rng, makeZonePlan, zoneAt, inZone, applyDamage,
   rayVsBot, hasLOS, terrainHit, makeBot, stepBot, BOT_NAMES,
+  NADE, blastDamage, planDrops, DROP_FALL, addToStats,
 } from "./logic.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -79,6 +80,7 @@ function fail(e) {
 let mode = "loading"; // loading | title | drop | play | dead | over
 let paused = false;
 let diffKey = "veteran", diff = DIFFICULTY.veteran;
+let nades = [], blasts = [], drops = [];
 let t = 0, plan, bots = [], crates = [], tracers = [], feed = [], dmgDirs = [], rand = Math.random;
 let me, zone;
 const keys = new Set();
@@ -97,7 +99,7 @@ function newMatch() {
     isPlayer: true, name: "you", x: CX + Math.cos(a) * d, z: CZ + Math.sin(a) * d, hp: 100, armor: 0, alive: true,
     landed: false, moving: false, gy: 0, vy: 0, jump: 0, cells: 36, medkits: 1, kills: 0,
     owned: { pistol: true }, mag: { pistol: WEAPONS.pistol.mag }, cur: "pistol", cool: 0, reload: 0, healing: 0, bloom: 0,
-    vel: 0, fall: 0,
+    vel: 0, fall: 0, nades: 2,
   };
   state.height = 650; state.pitch = -38; state.heading = mod(Math.atan2(CX - me.x, -(CZ - me.z)) / rad);
   state.fov = 72;
@@ -113,7 +115,7 @@ function newMatch() {
     bots[i].gy = G(x, z);
   }
   crates = [];
-  const wts = [["cells", 0.3], ["medkit", 0.2], ["armor", 0.14], ["rifle", 0.16], ["shotgun", 0.12], ["sniper", 0.08]];
+  const wts = [["cells", 0.24], ["medkit", 0.17], ["nade", 0.1], ["armor", 0.14], ["rifle", 0.16], ["shotgun", 0.12], ["sniper", 0.08]];
   for (let i = 0; i < 80; i++) {
     const aa = rand() * 6.283, dd = Math.sqrt(rand()) * ZONE_R0 * 0.97;
     const x = CX + Math.cos(aa) * dd, z = CZ + Math.sin(aa) * dd;
@@ -126,6 +128,9 @@ function newMatch() {
     crates.push({ x: me.x + Math.cos(aa) * 90, z: me.z + Math.sin(aa) * 90, kind: k, gy: 0, taken: false });
     crates[crates.length - 1].gy = G(crates[crates.length - 1].x, crates[crates.length - 1].z);
   }
+  nades = []; blasts = [];
+  drops = planDrops(plan, rand, zoneAt);
+  for (const d of drops) crates.push({ x: d.x, z: d.z, kind: "airdrop", gy: G(d.x, d.z), taken: false, call: d.call, land: d.land });
   updateSky();
   mode = "drop";
   lastFlag = {};
@@ -317,6 +322,45 @@ function fire() {
   if (me.mag[me.cur] <= 0 && me.cells > 0) startReload();
 }
 
+function throwNade() {
+  if (mode !== "play" || me.nades <= 0 || me.healing > 0) return;
+  me.nades--;
+  const e = eye(), d = lookDir(state.heading, Math.min(state.pitch + 14, 80));
+  nades.push({ x: e[0], y: e[1] - 0.3, z: e[2], vx: d[0] * NADE.speed, vy: d[1] * NADE.speed, vz: d[2] * NADE.speed, life: NADE.fuse });
+  sfx("click", 0.8);
+}
+function stepNades(dt) {
+  for (const n of nades) {
+    n.life -= dt;
+    n.vy -= GRAVITY * dt;
+    const nx = n.x + n.vx * dt, nz = n.z + n.vz * dt, ny = n.y + n.vy * dt, g = G(nx, nz) + 0.15;
+    if (ny < g) { // skid along the ice
+      n.vy = Math.abs(n.vy) * 0.35; n.vx *= 0.6; n.vz *= 0.6; n.y = g;
+      n.x = nx; n.z = nz;
+    } else { n.x = nx; n.y = ny; n.z = nz; }
+    if (n.life <= 0) detonate(n);
+  }
+  nades = nades.filter((n) => n.life > 0);
+  for (const b of blasts) b.life -= dt;
+  blasts = blasts.filter((b) => b.life > 0);
+}
+function detonate(n) {
+  blasts.push({ x: n.x, y: n.y, z: n.z, life: 0.7, max: 0.7 });
+  const dm = Math.hypot(n.x - me.x, n.z - me.z);
+  sfx("shot", clamp(1 - dm / 500), 90);
+  for (const b of bots) {
+    if (!b.alive || t < b.landT) continue;
+    const dmg = blastDamage(Math.hypot(b.x - n.x, b.gy + 1 - n.y, b.z - n.z));
+    if (dmg <= 0) continue;
+    applyDamage(b, dmg); b.target = me; b.aim = 0;
+    if (!b.alive) onKill(me, b, false);
+  }
+  if (me.alive && mode === "play") {
+    const e = eye(), dmg = Math.round(blastDamage(Math.hypot(e[0] - n.x, e[1] - 1 - n.y, e[2] - n.z)) * 0.6);
+    if (dmg > 0) { shake = 1; hurtMe(dmg, null, Math.atan2(n.x - me.x, -(n.z - me.z)) / rad); }
+  }
+}
+
 function onKill(killer, victim, head) {
   const mine = killer === me;
   if (killer && killer !== me && killer.kills != null) killer.kills++;
@@ -380,8 +424,16 @@ function endMatch(won, killer) {
   me.killedBy = killer;
   me.won = won;
 }
+const STATS_KEY = "icewar-stats";
+function readStats() { try { return JSON.parse(localStorage.getItem(STATS_KEY)) || null; } catch { return null; } }
+function showStats() {
+  const s = readStats(), txt = s ? `career: ${s.games} drop${s.games === 1 ? "" : "s"} · ${s.wins} win${s.wins === 1 ? "" : "s"} · ${s.kills} kills · best #${s.best}` : "";
+  $("career").textContent = txt; $("careerEnd").textContent = txt;
+}
 function showEnd() {
   mode = "over";
+  try { localStorage.setItem(STATS_KEY, JSON.stringify(addToStats(readStats(), { won: me.won, placement: me.placement, kills: me.kills }))); } catch {}
+  showStats();
   if (document.pointerLockElement) document.exitPointerLock();
   const won = me.won;
   $("endkick").textContent = won ? "WINNER WINNER" : "ELIMINATED";
@@ -413,6 +465,7 @@ addEventListener("keydown", (e) => {
     if (e.code === "KeyR") startReload();
     else if (e.code === "KeyF") startHeal();
     else if (e.code === "KeyQ") swapNext();
+    else if (e.code === "KeyG") throwNade();
     else if (e.code === "KeyM") toggleMap();
     else if (e.code === "Space") { e.preventDefault(); jump(); }
     else if (e.code.startsWith("Digit")) setWeapon(WEAPON_IDS[+e.code.slice(5) - 1]);
@@ -493,6 +546,7 @@ press("bJump", jump);
 press("bReload", startReload);
 press("bSwap", swapNext);
 press("bHeal", startHeal);
+press("bNade", throwNade);
 press("bAim", () => { aimToggle = !aimToggle; $("bAim").classList.toggle("on", aimToggle); });
 $("bFull").onclick = async () => {
   try {
@@ -515,7 +569,7 @@ function setPaused(p) {
   else if (!touchDevice) scene.requestPointerLock?.();
 }
 $("resume").onclick = () => setPaused(false);
-$("quit").onclick = () => { paused = false; $("pause").hidden = true; mode = "title"; $("hud").hidden = true; $("touch").hidden = true; $("topbtns").hidden = true; $("title").hidden = false; document.body.classList.remove("playing"); };
+$("quit").onclick = () => { showStats(); paused = false; $("pause").hidden = true; mode = "title"; $("hud").hidden = true; $("touch").hidden = true; $("topbtns").hidden = true; $("title").hidden = false; document.body.classList.remove("playing"); };
 
 for (const b of document.querySelectorAll(".diff button")) {
   b.onclick = () => {
@@ -592,12 +646,12 @@ function stepPlayer(dt) {
 }
 
 function crateName(c) {
-  return c.kind === "cells" ? "cells" : c.kind === "medkit" ? "medkit" : c.kind === "armor" ? "armor plate" : WEAPONS[c.kind].name;
+  return c.kind === "airdrop" ? "supply drop" : c.kind === "nade" ? "cryo grenades" : c.kind === "cells" ? "cells" : c.kind === "medkit" ? "medkit" : c.kind === "armor" ? "armor plate" : WEAPONS[c.kind].name;
 }
 function pickups() {
   let near = null, nd = 1e9;
   for (const c of crates) {
-    if (c.taken) continue;
+    if (c.taken || (c.kind === "airdrop" && t < c.land)) continue;
     const d = Math.hypot(c.x - me.x, c.z - me.z);
     if (d < nd) { nd = d; near = c; }
   }
@@ -614,7 +668,14 @@ function pickups() {
       if (me.cur === "pistol" || c.kind === "rifle" || c.kind === "sniper") { me.cur = c.kind; me.reload = 0; me.cool = 0.35; aimToggle = false; }
     }
     if (c.drop) { me.cells += 12; msg += " +12 cells"; }
-  } else if (c.kind === "cells") { me.cells += 36; msg = "+36 cells"; }
+  } else if (c.kind === "airdrop") {
+    me.armor = 100; me.medkits++; me.cells += 60; me.nades += 2;
+    if (!me.owned.sniper) { me.owned.sniper = true; me.mag.sniper = WEAPONS.sniper.mag; }
+    me.cur = "sniper"; me.reload = 0; me.cool = 0.35; aimToggle = false;
+    msg = "supply drop: Clipper DMR, full armor, medkit, grenades";
+  }
+  else if (c.kind === "nade") { me.nades += 2; msg = "+2 cryo grenades"; }
+  else if (c.kind === "cells") { me.cells += 36; msg = "+36 cells"; }
   else if (c.kind === "medkit") { me.medkits++; msg = "medkit (" + me.medkits + ")"; }
   else if (c.kind === "armor") { me.armor = Math.min(100, me.armor + 60); msg = "armor plate → " + Math.round(me.armor); }
   c.taken = true;
@@ -629,6 +690,8 @@ function stepSim(dt) {
   if (zone.phase + (zone.shrinking ? 0.5 : 0) !== prevPhase && zone.shrinking && t > 1) { sfx("zone", 0.7); toast("the zone is closing", 2000); }
 
   stepPlayer(dt);
+  stepNades(dt);
+  for (const d of drops) if (!d.said && t >= d.call) { d.said = true; sfx("zone", 0.7); toast("a supply drop is inbound — check the map", 3200); feedLine("supply drop inbound"); }
   if (((t * 4) | 0) !== (((t - dt) * 4) | 0)) updateSky();
 
   if (mode === "play") {
@@ -736,11 +799,22 @@ function drawSoldier(c, x, foot, h, b, visible) {
 }
 
 function drawBeacon(c, cr, d) {
-  const colors = { cells: "#6fe3ff", medkit: "#6dff8b", armor: "#7fa4ff" };
+  const colors = { cells: "#6fe3ff", medkit: "#6dff8b", armor: "#7fa4ff", nade: "#c6b3ff", airdrop: "#ff4d4d" };
   const col = colors[cr.kind] || "#ffb347";
+  if (cr.kind === "airdrop" && t < cr.land) { // still under canopy: a crate swinging from a chute
+    const alt = clamp((cr.land - t) / DROP_FALL) * 600;
+    const p = project(cr.x, cr.gy + alt, cr.z);
+    if (p) {
+      const s = clamp(cam.k * 4 / p.f, 5, 60);
+      c.fillStyle = "#ff4d4dcc"; c.beginPath(); c.arc(p.x, p.y - s * 1.6, s * 1.4, Math.PI, 0); c.fill();
+      c.strokeStyle = "#ffffffaa"; c.lineWidth = 1; c.beginPath(); c.moveTo(p.x - s * 1.4, p.y - s * 1.6); c.lineTo(p.x, p.y); c.lineTo(p.x + s * 1.4, p.y - s * 1.6); c.stroke();
+      c.fillStyle = "#ffcf6b"; c.fillRect(p.x - s * 0.4, p.y, s * 0.8, s * 0.8);
+    }
+    return;
+  }
   const base = project(cr.x, cr.gy, cr.z), top = project(cr.x, cr.gy + 45, cr.z);
   if (!base) return;
-  const wpx = Math.max(1.5, cam.k * 0.5 / base.f);
+  const wpx = Math.max(1.5, cam.k * (cr.kind === "airdrop" ? 1.4 : 0.5) / base.f);
   const g = c.createLinearGradient(0, base.y, 0, top ? top.y : base.y - 200);
   g.addColorStop(0, col + "cc"); g.addColorStop(1, col + "00");
   c.fillStyle = g;
@@ -790,7 +864,7 @@ function drawFx(e, dt) {
 
   drawZoneWall(c, e);
   // beacons (far to near)
-  const near = crates.filter((x) => !x.taken).map((cr) => [cr, Math.hypot(cr.x - e[0], cr.z - e[2])]).filter((p) => p[1] < 700 && (mode !== "drop" || p[1] < 450)).sort((a, b) => b[1] - a[1]);
+  const near = crates.filter((x) => !x.taken && (x.kind !== "airdrop" || x.call <= t)).map((cr) => [cr, Math.hypot(cr.x - e[0], cr.z - e[2])]).filter((p) => (p[1] < 700 && (mode !== "drop" || p[1] < 450)) || (p[0].kind === "airdrop" && p[0].call <= t)).sort((a, b) => b[1] - a[1]);
   for (const [cr, d] of near) drawBeacon(c, cr, d);
 
   // bots, far to near
@@ -831,6 +905,23 @@ function drawFx(e, dt) {
     }
   }
 
+  // grenades and blasts
+  for (const n of nades) {
+    const p = project(n.x, n.y, n.z);
+    if (!p) continue;
+    const r = clamp(cam.k * 0.14 / p.f, 2.5, 14);
+    c.fillStyle = "#bff3ff"; c.strokeStyle = "#0a2230"; c.lineWidth = 1.5;
+    c.beginPath(); c.arc(p.x, p.y, r, 0, 6.283); c.fill(); c.stroke();
+    if (n.life < 0.8 && ((n.life * 10) | 0) % 2) { c.fillStyle = "#ff5a3c"; c.beginPath(); c.arc(p.x, p.y, r * 0.55, 0, 6.283); c.fill(); }
+  }
+  for (const b of blasts) {
+    const p = project(b.x, b.y, b.z);
+    if (!p) continue;
+    const u = 1 - b.life / b.max, r = clamp(cam.k * NADE.radius * (0.35 + u * 0.65) / p.f, 6, fxH);
+    const g = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    g.addColorStop(0, `rgba(235,250,255,${0.9 * (1 - u)})`); g.addColorStop(0.55, `rgba(120,200,255,${0.45 * (1 - u)})`); g.addColorStop(1, "rgba(120,200,255,0)");
+    c.fillStyle = g; c.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+  }
   // tracers
   c.lineCap = "round";
   for (const tr of tracers) {
@@ -941,8 +1032,9 @@ function drawMap(cv, radius, rot) {
   }
   // crates
   for (const cr of crates) {
-    if (cr.taken) continue;
+    if (cr.taken || (cr.kind === "airdrop" && cr.call > t)) continue;
     const d = Math.hypot(cr.x - me.x, cr.z - me.z);
+    if (cr.kind === "airdrop") { c.fillStyle = "#ff4d4d"; c.strokeStyle = "#fff"; c.lineWidth = 1.5; c.fillRect((cr.x - cx) * k - 4, (cr.z - cz) * k - 4, 8, 8); c.strokeRect((cr.x - cx) * k - 4, (cr.z - cz) * k - 4, 8, 8); continue; }
     if (rot && d > radius) continue;
     c.fillStyle = WEAPONS[cr.kind] ? "#ffb347" : "#7ee0ff";
     c.fillRect((cr.x - cx) * k - 1.5, (cr.z - cz) * k - 1.5, 3, 3);
@@ -990,7 +1082,7 @@ function hud() {
   setText("armortxt", me.armor > 0 ? "armor " + Math.ceil(me.armor) : "no armor");
   const w = W();
   setText("gunname", w.name + (me.reload > 0 ? " · reloading" : ""));
-  $("ammo").innerHTML = me.mag[me.cur] + " <small>/ " + me.cells + "</small>";
+  $("ammo").innerHTML = me.mag[me.cur] + " <small>/ " + me.cells + " · ❄" + me.nades + "</small>";
   const slots = WEAPON_IDS.map((id) => `<i class="${me.owned[id] ? "has" : ""} ${id === me.cur ? "cur" : ""}"></i>`).join("");
   if (cache.slots !== slots) { cache.slots = slots; $("slots").innerHTML = slots; }
   $("cross").className = adsAmount() ? "ads" : "";
@@ -1059,6 +1151,7 @@ async function main() {
   meshReady = true;
   $("loading").hidden = true;
   $("title").hidden = false;
+  showStats();
   mode = "title";
   scene.addEventListener("webglcontextlost", () => fail(Error("the graphics context was lost — reload to continue")));
 }

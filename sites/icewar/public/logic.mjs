@@ -230,3 +230,33 @@ export function stepBot(b, ctx, dt) {
     }
   } else b.aim = 0;
 }
+
+// ---- grenades and supply drops ---------------------------------------------
+export const NADE = { fuse: 2.4, radius: 11, dmg: 85, speed: 17 };
+
+// Blast damage falls off linearly from the centre to the radius.
+export function blastDamage(dist, radius = NADE.radius, max = NADE.dmg) {
+  if (dist >= radius) return 0;
+  return Math.round(max * (1 - dist / radius));
+}
+
+// Where and when each supply drop lands: a spot inside the circle that will be
+// current when it touches down, so the loot is always worth walking to.
+export const DROP_CALLS = [70, 190, 310]; // seconds into the match the plane calls it
+export const DROP_FALL = 32; // seconds under canopy
+export function planDrops(plan, rand, zoneAtFn) {
+  return DROP_CALLS.map((call) => {
+    const z = zoneAtFn(plan, call + DROP_FALL);
+    const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * z.r * 0.7;
+    return { call, land: call + DROP_FALL, x: z.cx + Math.cos(a) * d, z: z.cz + Math.sin(a) * d };
+  });
+}
+
+// Career stats kept in localStorage; pure so the merge can be tested.
+export function addToStats(prev, { won, placement, kills }) {
+  const s = { games: 0, wins: 0, kills: 0, best: 16, ...(prev || {}) };
+  s.games++; s.kills += kills;
+  if (won) s.wins++;
+  s.best = Math.min(s.best, placement);
+  return s;
+}

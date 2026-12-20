@@ -69,3 +69,26 @@ test("every weapon has sane numbers", () => {
     assert.ok(w.dmg > 0 && w.rate > 0 && w.mag > 0 && w.range > 0 && w.pellets >= 1, id);
   }
 });
+
+import { blastDamage, NADE, planDrops, DROP_CALLS, addToStats } from "../public/logic.mjs";
+
+test("blast damage falls off with distance and stops at the radius", () => {
+  assert.equal(blastDamage(0), NADE.dmg);
+  assert.ok(blastDamage(NADE.radius / 2) < NADE.dmg && blastDamage(NADE.radius / 2) > 0);
+  assert.equal(blastDamage(NADE.radius), 0);
+  assert.equal(blastDamage(500), 0);
+});
+
+test("supply drops land inside the circle that is current at touchdown", () => {
+  const plan = makeZonePlan(3, 0, 0, 1750);
+  const drops = planDrops(plan, rng(3), zoneAt);
+  assert.equal(drops.length, DROP_CALLS.length);
+  for (const d of drops) assert.ok(inZone(zoneAt(plan, d.land), d.x, d.z), "drop outside its zone");
+});
+
+test("stats accumulate and keep the best placement", () => {
+  let s = addToStats(null, { won: false, placement: 9, kills: 2 });
+  s = addToStats(s, { won: true, placement: 1, kills: 5 });
+  s = addToStats(s, { won: false, placement: 4, kills: 0 });
+  assert.deepEqual(s, { games: 3, wins: 1, kills: 7, best: 1 });
+});
