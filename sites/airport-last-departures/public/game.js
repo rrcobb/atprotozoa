@@ -47,6 +47,7 @@ img.onload = () => {
     const lum = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
     mask[i] = lum < DARK ? 1 : 0;
   }
+  buildGreebles();
   ready = true;
 };
 img.src = 'painting.jpg';
@@ -164,6 +165,106 @@ cv.addEventListener('pointerup', dropTouch);
 cv.addEventListener('pointercancel', dropTouch);
 
 
+
+// ---------- greebles ----------
+// Invented detail, drawn as vectors over the painting so it stays sharp at any
+// zoom: tiny imps, bird-headed clerks, eyes that follow you, vents, bags, signs
+// and crawlers. Placement is seeded (same airport every visit) and only lands on
+// painted solid ground, using the same darkness mask the climb uses.
+const GREEBLE_COUNT = 1100;           // a density choice: ~1 per 1100 painting px, enough to read as texture without hiding the painting
+const KINDS = ['imp', 'imp', 'imp', 'bird', 'eye', 'eye', 'bag', 'vent', 'sign', 'crawler', 'crawler'];
+const SIGNS = ['UP', '?', 'EXIT', '9B', 'GATE 0', 'SORRY', '↑', 'LOST', '404', 'WAIT'];
+let greebles = [];
+let greebleOn = true;
+function rng(seed) {
+  return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function solidAround(x, y) {
+  return !isDark(x, y) && !isDark(x - 6, y) && !isDark(x + 6, y) && !isDark(x, y - 6) && !isDark(x, y + 6);
+}
+function buildGreebles() {
+  const r = rng(1566);                // Bosch died in 1516; this is a nearby number
+  greebles = [];
+  for (let tries = 0; greebles.length < GREEBLE_COUNT && tries < GREEBLE_COUNT * 40; tries++) {
+    const x = r() * W, y = r() * H;
+    if (!solidAround(x, y)) continue;
+    greebles.push({
+      x, y, kind: KINDS[Math.floor(r() * KINDS.length)],
+      s: 0.8 + r() * 0.9, ph: r() * 6.28, hue: Math.floor(r() * 360),
+      flip: r() < 0.5 ? -1 : 1, txt: SIGNS[Math.floor(r() * SIGNS.length)],
+    });
+  }
+}
+function drawGreeble(g, now, lookX, lookY) {
+  const t = now / 1000 + g.ph;
+  ctx.save();
+  ctx.translate(g.x, g.y);
+  ctx.scale(g.s * g.flip, g.s);
+  ctx.lineWidth = 0.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = '#120a05';
+  if (g.kind === 'imp') {
+    const w = Math.sin(t * 4) * 1.2;
+    ctx.fillStyle = `hsl(${g.hue % 60 + 10} 45% 55%)`;
+    ctx.beginPath(); ctx.ellipse(0, -2, 1.4, 2, 0, 0, 7); ctx.fill(); ctx.stroke();            // body
+    ctx.beginPath(); ctx.arc(0, -4.8, 1.2, 0, 7); ctx.fill(); ctx.stroke();                    // head
+    ctx.beginPath(); ctx.moveTo(-1.2, -2.5); ctx.lineTo(-2.6, -4.5 + w); ctx.moveTo(1.2, -2.5); ctx.lineTo(2.6, -4.5 - w);
+    ctx.moveTo(-0.6, -0.2); ctx.lineTo(-1.2, 1.4); ctx.moveTo(0.6, -0.2); ctx.lineTo(1.2, 1.4); ctx.stroke(); // arms waving, legs
+  } else if (g.kind === 'bird') {
+    const nod = Math.sin(t * 2.2) * 0.25;
+    ctx.fillStyle = '#4b3a2a';
+    ctx.beginPath(); ctx.moveTo(-1.6, 1.5); ctx.lineTo(-1, -3); ctx.lineTo(1, -3); ctx.lineTo(1.6, 1.5); ctx.closePath(); ctx.fill(); ctx.stroke(); // robe
+    ctx.save(); ctx.translate(0, -4); ctx.rotate(nod);
+    ctx.fillStyle = '#ddd0b0';
+    ctx.beginPath(); ctx.arc(0, 0, 1.3, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d99a2b';
+    ctx.beginPath(); ctx.moveTo(1, -0.3); ctx.lineTo(3.6, 0.4); ctx.lineTo(1, 0.9); ctx.closePath(); ctx.fill(); ctx.stroke(); // beak
+    ctx.fillStyle = '#120a05'; ctx.beginPath(); ctx.arc(0.3, -0.3, 0.25, 0, 7); ctx.fill();
+    ctx.restore();
+  } else if (g.kind === 'eye') {
+    const dx = lookX - g.x, dy = lookY - g.y, d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 40) * 0.9;
+    const blink = Math.sin(t * 0.7) > 0.96 ? 0.15 : 1;
+    ctx.fillStyle = '#efe4c8';
+    ctx.beginPath(); ctx.ellipse(0, 0, 2.8, 1.8 * blink, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = `hsl(${g.hue} 55% 35%)`;
+    ctx.beginPath(); ctx.arc(dx / d * k, dy / d * k * blink, 0.9, 0, 7); ctx.fill();
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(dx / d * k, dy / d * k * blink, 0.4, 0, 7); ctx.fill();
+  } else if (g.kind === 'bag') {
+    ctx.fillStyle = `hsl(${[28, 12, 48, 200][g.hue % 4]} 55% 36%)`;
+    ctx.fillRect(-2.2, -3, 4.4, 3); ctx.strokeRect(-2.2, -3, 4.4, 3);
+    ctx.strokeStyle = '#d8c28a'; ctx.beginPath(); ctx.moveTo(-0.8, -3); ctx.lineTo(-0.8, -4); ctx.lineTo(0.8, -4); ctx.lineTo(0.8, -3); ctx.stroke();
+  } else if (g.kind === 'vent') {
+    ctx.fillStyle = '#5b5348';
+    ctx.fillRect(-2, -3, 4, 3); ctx.strokeRect(-2, -3, 4, 3);
+    ctx.strokeStyle = '#2a241d'; ctx.beginPath(); ctx.moveTo(-1.2, -2.2); ctx.lineTo(1.2, -2.2); ctx.moveTo(-1.2, -1.2); ctx.lineTo(1.2, -1.2); ctx.stroke();
+    const rise = (t * 0.6) % 1;                                                               // a puff of exhaust drifts up and fades
+    ctx.fillStyle = `rgba(60,45,30,${0.6 * (1 - rise)})`;
+    ctx.beginPath(); ctx.arc(Math.sin(t * 2) * 0.8, -3.5 - rise * 6, 0.8 + rise * 1.4, 0, 7); ctx.fill();
+  } else if (g.kind === 'sign') {
+    ctx.strokeStyle = '#2a1d12'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -4); ctx.stroke();
+    ctx.fillStyle = '#e9d9a0'; ctx.strokeStyle = '#120a05';
+    ctx.fillRect(-3, -7, 6, 3); ctx.strokeRect(-3, -7, 6, 3);
+    ctx.fillStyle = '#3a1d0d'; ctx.font = '2.2px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.scale(g.flip, 1); ctx.fillText(g.txt, 0, -5.4);
+  } else { // crawler: a tiny six-legged thing
+    const c = Math.sin(t * 8);
+    ctx.strokeStyle = '#1a120a';
+    ctx.beginPath();
+    for (let i = -1; i <= 1; i++) { ctx.moveTo(i, -1); ctx.lineTo(i + c * 0.7, 0.8); ctx.moveTo(i, -1); ctx.lineTo(i - c * 0.7, -2.8); }
+    ctx.stroke();
+    ctx.fillStyle = `hsl(${g.hue} 40% 30%)`;
+    ctx.beginPath(); ctx.ellipse(0, -1.2, 2, 1, 0, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawGreebles(now, vx0, vy0, vx1, vy1) {
+  // eyes look toward the player while climbing, or toward the view centre in look mode
+  const lx = st.mode === 'play' ? st.x : st.camX, ly = st.mode === 'play' ? st.y : st.camY;
+  for (const g of greebles) {
+    if (g.x < vx0 || g.x > vx1 || g.y < vy0 || g.y > vy1) continue;
+    drawGreeble(g, now, lx, ly);
+  }
+}
+
 // ---------- invented detail ----------
 // The painting has no more pixels to give, so the extra detail is made up:
 // annotations pinned to places in the picture, shown in look mode. Coordinates
@@ -224,6 +325,11 @@ cv.addEventListener('pointerup', (e) => {
   if (Math.hypot(p.x - downAt.x, p.y - downAt.y) < 6 * st.dpr) showSpot(spotAt(p));
   downAt = null;
 });
+$('greebleBtn').onclick = () => {
+  greebleOn = !greebleOn;
+  $('greebleBtn').textContent = greebleOn ? '✨ greebles: on' : '✨ greebles: off';
+  toast(greebleOn ? `${greebles.length} greebles released` : 'the greebles go still');
+};
 $('noteX').onclick = () => showSpot(null);
 
 function toggleLook() {
@@ -357,6 +463,13 @@ function draw(now) {
   ctx.translate(-st.camX, -st.camY);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, W, H);
+  if (greebleOn && st.mode !== 'intro') {
+    // cull to the visible rectangle; fade in as the view zooms past the point where they'd be specks
+    const zScreen = z / (cv.width / W);
+    ctx.globalAlpha = Math.min(1, Math.max(0, (zScreen - 1.2) / 1.5));
+    if (ctx.globalAlpha > 0) drawGreebles(now, st.camX - halfW - 8, st.camY - halfH - 8, st.camX + halfW + 8, st.camY + halfH + 8);
+    ctx.globalAlpha = 1;
+  }
   if (st.mode !== 'look') {
     for (const it of st.items) drawBag(it);
     drawFigure(st.x, st.y, now / 1000);
