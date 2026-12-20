@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
+<title>ICE WAR — a Europa FPS campaign</title>
+<meta name="description" content="A single-player raycast FPS on Jupiter's moon Europa. Seven missions through the ice, against hoarfrost drones, crawlers and the Ice Warden.">
+<meta property="og:title" content="ICE WAR">
+<meta property="og:description" content="A seven-mission single-player FPS campaign on Europa, with an atlas. Fight through the ice. Reach the ocean.">
+<meta property="og:image" content="https://icewar.bisks.net/og.png">
+<meta property="og:url" content="https://icewar.bisks.net/">
+<meta name="theme-color" content="#04070c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; background: #04070c; color: #cfe6f5; font: 15px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); overflow: hidden; height: 100vh; height: 100dvh; }
+  #stage { position: relative; width: min(100%, calc((100vh - 70px) * 1.6)); width: min(100%, calc((100dvh - 70px) * 1.6)); aspect-ratio: 8 / 5; background: #000; border: 1px solid #1d3a52; user-select: none; touch-action: none; }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; cursor: crosshair; }
+  .hud { position: absolute; left: 0; right: 0; display: flex; justify-content: space-between; padding: 6px 12px; font-weight: 700; text-shadow: 0 0 6px #000, 0 0 2px #000; pointer-events: none; font-size: clamp(11px, 2.4vw, 20px); }
+  #hudTop { top: 0; color: #9fd4f0; }
+  #hudBot { bottom: 0; }
+  #hp { color: #ff6a5c; }
+  #ammo { color: #ffd166; }
+  #msg { position: absolute; top: 12%; left: 0; right: 0; text-align: center; color: #fff; font-size: clamp(12px, 2.6vw, 22px); text-shadow: 0 0 8px #000; pointer-events: none; opacity: 0; transition: opacity .4s; }
+  #msg.on { opacity: 1; }
+  #hurt { position: absolute; inset: 0; background: radial-gradient(transparent 40%, #d11 130%); opacity: 0; pointer-events: none; transition: opacity .25s; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 16px; background: rgba(2, 8, 16, .86); overflow-y: auto; }
+  .overlay[hidden] { display: none; }
+  .overlay h1 { margin: 0; font-size: clamp(26px, 7vw, 64px); letter-spacing: .3em; color: #e8f6ff; text-shadow: 0 0 24px #4aa8e0; }
+  .overlay h2 { margin: 0 0 6px; font-size: clamp(16px, 3.4vw, 28px); color: #9fd4f0; letter-spacing: .1em; }
+  .overlay p { max-width: 560px; margin: 8px auto; color: #a9c4d6; font-size: clamp(11px, 1.9vw, 15px); }
+  .overlay .small { color: #6f8ea3; font-size: clamp(10px, 1.6vw, 13px); }
+  .overlay canvas { width: min(100%, 520px); height: auto; aspect-ratio: 2 / 1; cursor: default; margin: 6px 0; border: 1px solid #1d3a52; image-rendering: auto; }
+  .overlay canvas#atlas { cursor: crosshair; }
+  .quote { font-size: clamp(14px, 2.6vw, 22px) !important; color: #e8f6ff !important; font-style: italic; }
+  .bar { width: min(80%, 360px); height: 6px; background: #0f2a40; margin: 10px auto; }
+  .bar i { display: block; height: 100%; width: 0; background: #4aa8e0; }
+  .rank { font-size: clamp(40px, 12vw, 96px) !important; letter-spacing: 0 !important; color: #ffd166 !important; text-shadow: 0 0 24px #a87a1d !important; }
+  .row.tight { margin-top: 2px; gap: 6px; }
+  .row.tight button { padding: 4px 10px; }
+  input[type=range] { vertical-align: middle; accent-color: #3a8fc4; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  button, .btn { font: inherit; font-weight: 700; background: #0f2a40; color: #e8f6ff; border: 1px solid #3a8fc4; padding: 9px 18px; cursor: pointer; text-decoration: none; letter-spacing: .06em; }
+  button.main { background: #1d6fa8; }
+  button:hover, .btn:hover { background: #2a86c4; }
+  .overlay > div { margin: auto; max-width: 100%; }
+  #fs { position: fixed; top: 4px; right: 4px; z-index: 5; padding: 2px 8px; opacity: .45; background: transparent; border-color: #1d3a52; }
+  /* touch controls: floating over the screen edges in landscape, a panel under the view in portrait */
+  #touch { display: none; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #touch.on { display: grid; }
+  #touch button, #stick { pointer-events: auto; touch-action: none; }
+  #touch .btns { display: flex; gap: 8px; }
+  #touch .btns button { padding: 0; width: 52px; height: 40px; border-radius: 10px; background: rgba(15, 42, 64, .8); font-size: 12px; }
+  #stick { position: relative; width: 132px; height: 132px; border-radius: 50%; border: 2px solid rgba(127, 184, 217, .55); background: radial-gradient(rgba(58, 143, 196, .25), rgba(8, 20, 32, .5)); }
+  #knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(159, 212, 240, .55); border: 2px solid #cfe6f5; pointer-events: none; }
+  #touch .fire { width: 96px; height: 96px; border-radius: 50%; background: rgba(168, 50, 29, .85); border-color: #ff8a6a; font-size: 15px; padding: 0; }
+  #touch .fire.down, #touch .btns button.down { background: #ff6a3d; }
+  body.touch footer { display: none; }
+  body.touch button { min-height: 44px; }
+  body.touch .row.tight button { min-height: 38px; }
+  body.touch .overlay { position: fixed; z-index: 4; padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  body.touch input[type=range] { width: 160px; height: 28px; }
+  @media (orientation: landscape) {
+    body.touch { padding: 4px; }
+    body.touch #stage { width: min(100%, calc((100dvh - 8px) * 1.6)); }
+    #touch.on { position: fixed; inset: 0; grid-template: 1fr auto / 1fr 1fr; align-items: end; padding: 0 max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); z-index: 3; }
+    #stick { grid-area: 2 / 1; justify-self: start; }
+    #touch .fire { grid-area: 2 / 2; justify-self: end; }
+    #touch .btns { position: fixed; top: 4px; left: 50%; transform: translateX(-50%); pointer-events: none; }
+    #touch .btns button { pointer-events: auto; opacity: .7; }
+  }
+  @media (orientation: portrait) {
+    body { justify-content: flex-start; padding-top: max(8px, env(safe-area-inset-top)); }
+    #stage { width: 100%; }
+    #touch.on { width: 100%; flex: 1; grid-template: auto 1fr / 1fr 1fr; align-items: center; justify-items: center; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+    #touch .btns { grid-area: 1 / 1 / 2 / 3; }
+    #stick { grid-area: 2 / 1; width: 150px; height: 150px; }
+    #touch .fire { grid-area: 2 / 2; width: 112px; height: 112px; }
+    .hud { font-size: clamp(10px, 3.2vw, 16px); padding: 3px 8px; }
+  }
+  footer { font-size: 12px; color: #5f7f94; text-align: center; }
+  footer a { color: #7fb8d9; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" width="320" height="200"></canvas>
+  <div id="hurt"></div>
+  <div class="hud" id="hudTop"><span id="mission"></span><span id="foes"></span></div>
+  <div class="hud" id="hudBot"><span id="hp"></span><span id="ammo"></span></div>
+  <div id="msg"></div>
+  <div class="overlay" id="overlay"><div id="ovBody"></div></div>
+</div>
+<div id="touch">
+  <div id="stick"><i id="knob"></i></div>
+  <div class="btns"><button data-k="pause">II</button><button data-k="map">MAP</button><button data-k="swap">GUN</button></div>
+  <button class="fire" data-k="fire">FIRE</button>
+</div>
+<button id="fs" title="fullscreen" aria-label="fullscreen">⛶</button>
+<footer>WASD move · shift sprint · mouse turn · click fire · 1/2 weapon · tab map · esc pause · <a href="https://knowyourmeme.com/memes/ice-war-on-europa-warforever">the meme</a> · <a href="https://eu.mino.mobi/map">europa atlas by mino</a> · <a href="https://rateyourbuild.bisks.net/site/icewar">rate this on rateyourbuild →</a></footer>
+<script type="module" src="game.js"></script>
+</body>
+</html>

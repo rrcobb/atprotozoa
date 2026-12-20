@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { MISSIONS, buildMission } from "../public/levels.js";
+import { MISSIONS, buildMission } from "../public/classic/levels.js";
 
 for (let i = 0; i < MISSIONS.length; i++) {
   test(`mission ${i + 1} is sound`, () => {
