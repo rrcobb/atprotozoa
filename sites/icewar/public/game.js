@@ -1,6 +1,6 @@
 import { MISSIONS, buildMission } from "./levels.js";
 import { QUOTES } from "./quotes.js";
-import { AW, AH, drawAtlas, heightAt, metres, sites, distKm } from "./atlas.js";
+import { AW, AH, drawAtlas, drawGlobe, heightAt, metres, sites, distKm } from "./atlas.js";
 
 const W = 320, H = 200, TS = 64;
 const canvas = document.getElementById("view");
@@ -164,6 +164,8 @@ const player = { x: 1.5, y: 1.5, a: 0, hp: 100, armor: 0, ammo: 40, cool: 0, fla
 let hitT = 0, hitKill = false, hurtSide = 0, showMap = false, explored = null, lastCell = -1, loadAt = 0, atlasSel = -1;
 let foes = [], items = [], time = 0, kills = 0, totalFoes = 0, hurtT = 0, msgT = 0, lastNoise = -9, missionTime = 0, locked = false;
 const keys = {};
+const TOUCH = "ontouchstart" in window || (matchMedia && matchMedia("(pointer: coarse)").matches);
+const joy = { x: 0, y: 0 }; // virtual stick, -1..1 (x right, y forward)
 
 const isWall = (x, y) => { const cx = Math.floor(x), cy = Math.floor(y); return cx < 0 || cy < 0 || cx >= N || cy >= N || grid[cy][cx] !== 0; };
 function blocked(x, y, r) { return isWall(x - r, y - r) || isWall(x + r, y - r) || isWall(x - r, y + r) || isWall(x + r, y + r); }
@@ -227,9 +229,9 @@ const best = () => Math.min(MISSIONS.length - 1, +(localStorage.getItem(SAVE_KEY
 const rankFor = (frac, t, par) => { const pts = frac * 50 + Math.min(1, par / Math.max(1, t)) * 50; return pts >= 92 ? "S" : pts >= 75 ? "A" : pts >= 55 ? "B" : "C"; };
 function settingsHTML() {
   return `<div class="row">${Object.keys(DIFFS).map((k) => `<button data-diff="${k}" class="${settings.diff === k ? "main" : ""}">${DIFFS[k].label}</button>`).join("")}</div>
-    <p class="small">mouse sensitivity <input type="range" id="sens" min="0.3" max="3" step="0.1" value="${settings.sens}"></p>`;
+    <p class="small">look sensitivity <input type="range" id="sens" min="0.3" max="3" step="0.1" value="${settings.sens}"></p>`;
 }
-function setState(s) { state = s; renderOverlay(); }
+function setState(s) { state = s; if (s !== "playing") { joy.x = joy.y = 0; keys.fire = keys.sprint = false; } renderOverlay(); }
 function renderOverlay() {
   const ov = $("overlay"), body = $("ovBody");
   ov.hidden = state === "playing";
@@ -242,12 +244,12 @@ function renderOverlay() {
       <p class="small">single-player campaign · ${MISSIONS.length} missions</p>
       <div class="row"><button class="main" data-act="start" data-m="0">new campaign</button>${b > 0 ? `<button data-act="start" data-m="${b}">continue: mission ${b + 1}</button>` : ""}<button data-act="atlas">europa atlas</button></div>
       ${settingsHTML()}
-      <p class="small">WASD move/strafe · shift sprint · ←/→ or mouse turn · click or space fire · 1/2 weapon · tab map · esc pause</p>`;
+      <p class="small">${TOUCH ? "left stick move (push past the rim to run) · drag the view to look · FIRE · GUN swaps weapon · MAP" : "WASD move/strafe · shift sprint · ←/→ or mouse turn · click or space fire · 1/2 weapon · tab map · esc pause"}</p>`;
   } else if (state === "atlas") {
     body.innerHTML = `<h2>EUROPA ATLAS</h2>
-      <canvas id="atlas" width="${AW}" height="${AH}"></canvas>
-      <div class="row tight"><button data-at="mode">imagery</button><button data-at="grid">grid</button><button data-at="names">names</button><button data-at="ruler">ruler</button></div>
-      <p class="small" id="atRead">hover the map · click a site</p><p id="atInfo"></p>
+      <canvas id="atlas" width="${AW}" height="${AH}"></canvas><canvas id="globe" width="300" height="300" hidden></canvas>
+      <div class="row tight"><button data-at="view">view: map</button><button data-at="mode">imagery</button><button data-at="grid">grid</button><button data-at="names">names</button><button data-at="ruler">ruler</button></div>
+      <p class="small" id="atRead">${TOUCH ? "tap" : "hover the map ·"} a site · globe view: drag to spin</p><p id="atInfo"></p>
       <div class="row"><button data-act="title">back</button></div>`;
     atlasUI();
   } else if (state === "loading") {
@@ -280,42 +282,87 @@ function renderOverlay() {
 }
 
 // ---------- atlas screen (after eu.mino.mobi/map) ----------
-const atlas = { mode: "imagery", grid: true, names: true, ruler: false, pts: [] };
+const atlas = { mode: "imagery", view: "map", grid: true, names: true, ruler: false, pts: [], lat: 10, lon: 200, spin: true };
+const MODES = ["imagery", "elevation", "relief"];
 function atlasUI() {
-  const cv = $("atlas");
-  const draw = () => drawAtlas(cv, { mode: atlas.mode, opacity: 0.85, current: atlasSel, unlocked: best(), names: atlas.names, grid: atlas.grid, ruler: atlas.pts });
-  const at = (e) => { const r = cv.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * AW, y: ((e.clientY - r.top) / r.height) * AH }; };
-  draw();
-  for (const b of $("ovBody").querySelectorAll("button[data-at]")) {
-    const k = b.dataset.at;
-    b.classList.toggle("main", k === "mode" ? atlas.mode === "elevation" : !!atlas[k]);
-    if (k === "mode") b.textContent = atlas.mode;
-    b.onclick = () => {
-      if (k === "mode") atlas.mode = atlas.mode === "imagery" ? "elevation" : "imagery"; else atlas[k] = !atlas[k];
-      if (k === "ruler") atlas.pts = [];
-      b.classList.toggle("main", k === "mode" ? atlas.mode === "elevation" : !!atlas[k]);
-      if (k === "mode") b.textContent = atlas.mode;
-      draw();
-    };
-  }
-  cv.onmousemove = (e) => {
-    const p = at(e), lat = Math.round(90 - p.y), lon = Math.round((360 - p.x) % 360);
-    $("atRead").textContent = `${Math.abs(lat)}°${lat < 0 ? "S" : "N"} ${lon}°W · local height ${metres(heightAt(p.x, p.y))} m`;
-  };
-  cv.onclick = (e) => {
-    const p = at(e);
-    if (atlas.ruler) {
-      atlas.pts = atlas.pts.length >= 2 ? [p] : [...atlas.pts, p];
-      if (atlas.pts.length === 2) $("atInfo").textContent = `distance ${Math.round(distKm(atlas.pts[0], atlas.pts[1]))} km along the surface`;
-      draw(); return;
-    }
-    let pick = -1, bd = 10;
-    for (const s of sites()) { const d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; pick = s.i; } }
-    atlasSel = pick; draw();
+  const map = $("atlas"), globe = $("globe");
+  const showSite = (pick) => {
+    atlasSel = pick;
     if (pick < 0) { $("atInfo").textContent = ""; return; }
     const m = MISSIONS[pick], open = pick <= best();
     $("atInfo").innerHTML = `<b>${m.name}</b> — ${m.place}<br><span class="small">${open ? m.brief : "locked: clear the earlier missions first"}</span>${open ? `<div class="row"><button class="main" data-act="start" data-m="${pick}">deploy here</button></div>` : ""}`;
   };
+  const paint = () => {
+    map.hidden = atlas.view !== "map"; globe.hidden = atlas.view !== "globe";
+    if (atlas.view === "map") drawAtlas(map, { mode: atlas.mode, opacity: 0.85, current: atlasSel, unlocked: best(), names: atlas.names, grid: atlas.grid, ruler: atlas.pts });
+    else globePts = drawGlobe(globe, { lat: atlas.lat, lon: atlas.lon }, { current: atlasSel, unlocked: best(), names: atlas.names });
+  };
+  let globePts = [];
+  const at = (e) => { const r = map.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * AW, y: ((e.clientY - r.top) / r.height) * AH }; };
+  const sync = () => {
+    for (const b of $("ovBody").querySelectorAll("button[data-at]")) {
+      const k = b.dataset.at;
+      b.classList.toggle("main", k === "view" ? atlas.view === "globe" : k === "mode" ? false : !!atlas[k]);
+      if (k === "mode") b.textContent = atlas.mode;
+      if (k === "view") b.textContent = "view: " + atlas.view;
+      b.hidden = atlas.view === "globe" && (k === "grid" || k === "ruler" || k === "mode");
+    }
+  };
+  for (const b of $("ovBody").querySelectorAll("button[data-at]")) {
+    const k = b.dataset.at;
+    b.onclick = () => {
+      if (k === "mode") atlas.mode = MODES[(MODES.indexOf(atlas.mode) + 1) % MODES.length];
+      else if (k === "view") atlas.view = atlas.view === "map" ? "globe" : "map";
+      else atlas[k] = !atlas[k];
+      if (k === "ruler") atlas.pts = [];
+      sync(); paint();
+    };
+  }
+  map.onpointermove = (e) => {
+    const p = at(e), lat = Math.round(90 - p.y), lon = Math.round((360 - p.x) % 360);
+    $("atRead").textContent = `${Math.abs(lat)}°${lat < 0 ? "S" : "N"} ${lon}°W · local height ${metres(heightAt(p.x, p.y))} m`;
+  };
+  map.onclick = (e) => {
+    const p = at(e);
+    map.onpointermove(e);
+    if (atlas.ruler) {
+      atlas.pts = atlas.pts.length >= 2 ? [p] : [...atlas.pts, p];
+      if (atlas.pts.length === 2) $("atInfo").textContent = `distance ${Math.round(distKm(atlas.pts[0], atlas.pts[1]))} km along the surface`;
+      paint(); return;
+    }
+    let pick = -1, bd = TOUCH ? 16 : 10;
+    for (const s of sites()) { const d = Math.hypot(s.x - p.x, s.y - p.y); if (d < bd) { bd = d; pick = s.i; } }
+    showSite(pick); paint();
+  };
+  // globe: drag to spin it, tap a site to select it; it turns on its own until touched
+  let drag = null, moved = 0;
+  globe.onpointerdown = (e) => { drag = { x: e.clientX, y: e.clientY }; moved = 0; atlas.spin = false; globe.setPointerCapture?.(e.pointerId); };
+  globe.onpointermove = (e) => {
+    if (!drag) return;
+    const k = 180 / globe.getBoundingClientRect().width;
+    atlas.lon = (atlas.lon - (e.clientX - drag.x) * k * 1.15 + 360) % 360;
+    atlas.lat = Math.max(-80, Math.min(80, atlas.lat + (e.clientY - drag.y) * k * 1.15));
+    moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y); drag = { x: e.clientX, y: e.clientY };
+    $("atRead").textContent = `${Math.abs(Math.round(atlas.lat))}°${atlas.lat < 0 ? "S" : "N"} ${Math.round((360 - atlas.lon) % 360)}°W at centre`;
+    paint();
+  };
+  globe.onpointerup = (e) => {
+    if (!drag) return; drag = null;
+    if (moved > 6) return;
+    const r = globe.getBoundingClientRect(), gx = ((e.clientX - r.left) / r.width) * globe.width, gy = ((e.clientY - r.top) / r.height) * globe.height;
+    let pick = -1, bd = TOUCH ? 26 : 16;
+    for (const s of globePts) { const d = Math.hypot(s.x - gx, s.y - gy); if (d < bd) { bd = d; pick = s.i; } }
+    showSite(pick); paint();
+  };
+  globe.onpointercancel = () => { drag = null; };
+  sync(); paint();
+  let t0 = performance.now();
+  const spin = (now) => {
+    if (state !== "atlas" || !globe.isConnected) return;
+    if (atlas.view === "globe" && atlas.spin) { atlas.lon = (atlas.lon + (now - t0) * 0.008) % 360; paint(); }
+    t0 = now; requestAnimationFrame(spin);
+  };
+  requestAnimationFrame(spin);
 }
 let loadQuote = 0;
 function beginLoad(i) {
@@ -330,7 +377,7 @@ $("overlay").addEventListener("click", (e) => {
   audio();
   const act = b.dataset.act;
   if (act === "start") { beginLoad(+b.dataset.m); }
-  else if (act === "atlas") { atlasSel = -1; setState("atlas"); }
+  else if (act === "atlas") { atlasSel = -1; atlas.spin = true; setState("atlas"); }
   else if (act === "title") { setState("title"); }
   else if (act === "skip") { setState("briefing"); }
   else if (act === "deploy" || act === "resume") { play(); }
@@ -348,7 +395,7 @@ $("overlay").addEventListener("input", (e) => {
 function play() {
   keys.fire = false;
   setState("playing");
-  if (!("ontouchstart" in window)) canvas.requestPointerLock?.();
+  if (!TOUCH) canvas.requestPointerLock?.();
 }
 function finishMission() {
   sfx.win();
@@ -378,26 +425,57 @@ addEventListener("keyup", (e) => { const k = KEYMAP[e.code]; if (k) keys[k] = fa
 addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
 document.addEventListener("pointerlockchange", () => {
   locked = document.pointerLockElement === canvas;
-  if (!locked && state === "playing" && !("ontouchstart" in window)) setState("paused");
+  if (!locked && state === "playing" && !TOUCH) setState("paused");
 });
 document.addEventListener("mousemove", (e) => { if (locked && state === "playing") player.a += e.movementX * 0.0025 * settings.sens; });
 canvas.addEventListener("mousedown", (e) => {
   if (state !== "playing") return;
-  if (!locked && !("ontouchstart" in window)) canvas.requestPointerLock?.();
+  if (!locked && !TOUCH) canvas.requestPointerLock?.();
   keys.fire = true; e.preventDefault();
 });
 addEventListener("mouseup", () => { keys.fire = false; });
-if ("ontouchstart" in window) {
+if (TOUCH) {
+  document.body.classList.add("touch");
   $("touch").classList.add("on");
+  // buttons: pointer events so several fingers (stick + fire + look) work at once
   for (const b of $("touch").querySelectorAll("button")) {
     const k = b.dataset.k;
-    if (k === "map") { b.addEventListener("touchstart", (e) => { showMap = !showMap; e.preventDefault(); }, { passive: false }); continue; }
-    if (k === "swap") { b.addEventListener("touchstart", (e) => { selectWeapon(player.weapon ? 0 : 1); e.preventDefault(); }, { passive: false }); continue; }
-    b.addEventListener("touchstart", (e) => { keys[k] = true; e.preventDefault(); }, { passive: false });
-    const up = () => { keys[k] = false; };
-    b.addEventListener("touchend", up); b.addEventListener("touchcancel", up);
+    const tap = { map: () => { showMap = !showMap; sfx.tick(); }, swap: () => selectWeapon(player.weapon ? 0 : 1), pause: () => { if (state === "playing") { exitLock(); setState("paused"); } } }[k];
+    if (tap) { b.addEventListener("pointerdown", (e) => { e.preventDefault(); if (state === "playing") tap(); }); continue; }
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); keys[k] = true; b.classList.add("down"); });
+    const up = () => { keys[k] = false; b.classList.remove("down"); };
+    b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); b.addEventListener("lostpointercapture", up);
   }
+  // virtual stick: analog move + strafe; double-reach past the rim means sprint
+  const stick = $("stick"), knob = $("knob");
+  let sid = null, scx = 0, scy = 0, srad = 1;
+  const setStick = (e) => {
+    let dx = (e.clientX - scx) / srad, dy = (e.clientY - scy) / srad;
+    const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+    joy.x = Math.abs(dx) < 0.15 ? 0 : dx; joy.y = Math.abs(dy) < 0.15 ? 0 : -dy;
+    keys.sprint = -dy > 0.92 && l > 1.15;
+    knob.style.transform = `translate(${dx * srad * 0.6}px, ${dy * srad * 0.6}px)`;
+  };
+  const endStick = (e) => { if (e.pointerId !== sid) return; sid = null; joy.x = joy.y = 0; keys.sprint = false; knob.style.transform = ""; };
+  stick.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); if (sid !== null) return; sid = e.pointerId; stick.setPointerCapture?.(sid);
+    const r = stick.getBoundingClientRect(); scx = r.left + r.width / 2; scy = r.top + r.height / 2; srad = r.width / 2; setStick(e);
+  });
+  stick.addEventListener("pointermove", (e) => { if (e.pointerId === sid) setStick(e); });
+  stick.addEventListener("pointerup", endStick); stick.addEventListener("pointercancel", endStick); stick.addEventListener("lostpointercapture", endStick);
+  // drag anywhere on the view to look around
+  let lid = null, lx = 0;
+  canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" || state !== "playing" || lid !== null) return; lid = e.pointerId; lx = e.clientX; canvas.setPointerCapture?.(lid); });
+  canvas.addEventListener("pointermove", (e) => { if (e.pointerId !== lid) return; player.a += (e.clientX - lx) * 0.0065 * settings.sens; lx = e.clientX; });
+  const endLook = (e) => { if (e.pointerId === lid) lid = null; };
+  canvas.addEventListener("pointerup", endLook); canvas.addEventListener("pointercancel", endLook);
 }
+$("fs").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el); screen.orientation?.lock?.("landscape").catch(() => {}); }
+});
+// a hidden tab or a backgrounded phone shouldn't keep the fight going
+document.addEventListener("visibilitychange", () => { if (document.hidden && state === "playing") { exitLock(); setState("paused"); } });
 
 // ---------- simulation ----------
 function selectWeapon(w) {
@@ -407,7 +485,7 @@ function selectWeapon(w) {
 function hurt(d, src) {
   d *= DIFFS[settings.diff].dmg;
   if (player.armor > 0) { const a = Math.min(player.armor, d * 0.5); player.armor -= a; d -= a; }
-  player.hp -= d; hurtT = 0.35; sfx.hurt();
+  player.hp -= d; hurtT = 0.35; sfx.hurt(); navigator.vibrate?.(40);
   if (src) { let rel = Math.atan2(src.y - player.y, src.x - player.x) - player.a; rel = Math.atan2(Math.sin(rel), Math.cos(rel)); hurtSide = Math.sin(rel); }
   if (player.hp <= 0) { player.hp = 0; exitLock(); sfx.die(); setState("dead"); }
 }
@@ -479,11 +557,11 @@ function update(dt) {
   player.cool -= dt; player.flash -= dt;
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   player.a += turn * 2.4 * dt;
-  const fw = (keys.up ? 1 : 0) - (keys.down ? 1 : 0), sd = (keys.strafeR ? 1 : 0) - (keys.strafeL ? 1 : 0);
+  const fw = (keys.up ? 1 : 0) - (keys.down ? 1 : 0) + joy.y, sd = (keys.strafeR ? 1 : 0) - (keys.strafeL ? 1 : 0) + joy.x;
   const sp = (keys.sprint && fw > 0 ? 4.8 : 3.2) * dt, ca = Math.cos(player.a), sa = Math.sin(player.a);
   let mx = fw * ca - sd * sa, my = fw * sa + sd * ca;
   const l = Math.hypot(mx, my);
-  if (l > 0) { tryMove(player, (mx / l) * sp, (my / l) * sp, 0.25); player.bob += dt * 9; }
+  if (l > 0) { const f = Math.min(1, l) / l; tryMove(player, mx * f * sp, my * f * sp, 0.25); player.bob += dt * 9 * Math.min(1, l); }
   if (keys.fire) fire();
   for (const f of foes) if (!f.dead) updateFoe(f, dt);
   for (const it of items) {
