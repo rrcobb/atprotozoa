@@ -331,6 +331,17 @@
       }
       footer a { color: var(--gold-lt); }
 
+
+      .modes { display: flex; justify-content: center; gap: 0; margin: 14px auto 6px; max-width: 560px; }
+      .modes button {
+        flex: 1; font: inherit; font-weight: 700; cursor: pointer; padding: 10px 12px;
+        background: rgba(0,0,0,0.35); color: var(--gold-lt); border: 2px solid var(--gold-lt);
+      }
+      .modes button:first-child { border-radius: 12px 0 0 12px; }
+      .modes button:last-child { border-radius: 0 12px 12px 0; border-left: 0; }
+      .modes button[aria-pressed="true"] { background: var(--gold-lt); color: #7a0a0a; }
+      .modes small { display: block; font-weight: 400; opacity: 0.85; }
+
       @media (prefers-reduced-motion: reduce) {
         .lantern, .coin, .marquee span, .statusband.party, .dragon { animation: none !important; }
       }
@@ -342,13 +353,18 @@
     <div class="coins" id="coinLayer"></div>
 
     <div class="wrap">
-      <div class="marquee"><span id="marqueeText">🧨 恭喜发财 · GONG XI FA CAI · 🏮 22:00–08:00 UTC+8 IS SACRED · 🐉 BUILT FOR @7778777.ONLINE · 🎆 恭喜发财 · GONG XI FA CAI · 🏮 22:00–08:00 UTC+8 IS SACRED · 🐉 BUILT FOR @7778777.ONLINE ·&nbsp;</span></div>
+      <div class="marquee"><span id="marqueeText">🧨 恭喜发财 · GONG XI FA CAI · 🏮 PARTY HOURS ARE SACRED · 🐉 BUILT FOR @7778777.ONLINE · 🎆 恭喜发财 · GONG XI FA CAI · 🏮 PARTY HOURS ARE SACRED · 🐉 BUILT FOR @7778777.ONLINE ·&nbsp;</span></div>
 
       <header>
         <p class="kicker">bisks.net presents</p>
         <h1>🧧 PARTY TIME CLOCK 🧧</h1>
         <p class="cn-title">派对时间 · 中国标准时间监视器</p>
       </header>
+
+      <div class="modes" role="group" aria-label="party schedule">
+        <button type="button" id="modeQwen" data-mode="qwen" aria-pressed="true">🧧 qwen party time<small>22:00–08:00 UTC+8</small></button>
+        <button type="button" id="modeDeepseek" data-mode="deepseek" aria-pressed="false">🐋 deepseek off-peak<small>18:00–09:00 &amp; 12:00–14:00 UTC+8</small></button>
+      </div>
 
       <div class="clockcase">
         <div class="digits" id="clockDigits">--:--:--</div>
@@ -362,14 +378,9 @@
 
       <div class="panel">
         <h2>the rule</h2>
+        <p id="ruleText"></p>
         <p>
-          It is <b>PARTY TIME</b> whenever the clock in China (<code>UTC+8</code>,
-          fixed offset, no daylight saving to worry about) reads
-          <code>22:00:00</code> through <code>07:59:59</code> — ten hours a
-          night, every night, no exceptions, no negotiation.
-        </p>
-        <p>
-          Outside that window the page is legally obligated to tell you it is
+          Outside the window the page is legally obligated to tell you it is
           <b>not yet</b> party time, and exactly how long you have left to
           wait, because that is somehow worse than just saying no.
         </p>
@@ -383,7 +394,8 @@
       <footer>
         built for <a href="https://bsky.app/profile/7778777.online" target="_blank" rel="noopener">@7778777.online</a>
         by the buildthis bot · one clock, one rule, zero chill ·
-        <a href="https://bisks.net">bisks.net</a>
+        <a href="https://bisks.net">bisks.net</a> ·
+        <a href="https://rateyourbuild.bisks.net/site/partytime">rate this on rateyourbuild →</a>
       </footer>
     </div>
 
@@ -506,27 +518,72 @@
         return h + "h " + pad(m) + "m " + pad(s) + "s";
       }
 
+      // Each mode is a list of [startHour, endHour) windows in China time.
+      // A window with end <= start wraps past midnight.
+      const MODES = {
+        qwen: {
+          windows: [[22, 8]],
+          rule: "It is <b>PARTY TIME</b> whenever the clock in China (<code>UTC+8</code>, fixed offset, no daylight saving) reads <code>22:00:00</code> through <code>07:59:59</code> — ten hours a night, every night, no exceptions, no negotiation.",
+          label: "party",
+        },
+        deepseek: {
+          windows: [[18, 9], [12, 14]],
+          rule: "It is <b>OFF-PEAK</b> (deepseek's discount hours) whenever the clock in China (<code>UTC+8</code>, fixed offset) reads <code>18:00:00</code> through <code>08:59:59</code>, or <code>12:00:00</code> through <code>13:59:59</code>. Seventeen cheap hours a day, split around one lunchtime special.",
+          label: "off-peak",
+        },
+      };
+      let mode = "qwen";
+      try {
+        const saved = localStorage.getItem("partytime-mode");
+        if (saved && MODES[saved]) mode = saved;
+      } catch (e) {}
+
+      const ruleEl = document.getElementById("ruleText");
+      const modeBtns = document.querySelectorAll(".modes button");
+      function applyMode() {
+        modeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+        ruleEl.innerHTML = MODES[mode].rule;
+      }
+      modeBtns.forEach((b) =>
+        b.addEventListener("click", () => {
+          mode = b.dataset.mode;
+          try { localStorage.setItem("partytime-mode", mode); } catch (e) {}
+          applyMode();
+          tick();
+        })
+      );
+
+      function inWindow(hour, w) {
+        return w[1] > w[0] ? hour >= w[0] && hour < w[1] : hour >= w[0] || hour < w[1];
+      }
+
       function tick() {
         const cst = chinaNow();
         const h = cst.getUTCHours(), m = cst.getUTCMinutes(), s = cst.getUTCSeconds();
         digitsEl.textContent = pad(h) + ":" + pad(m) + ":" + pad(s);
 
-        const isParty = h >= 22 || h < 8;
+        const M = MODES[mode];
+        const isParty = M.windows.some((w) => inWindow(h, w));
         const shiftedNow = Date.now() + OFFSET_MS;
         const y = cst.getUTCFullYear(), mo = cst.getUTCMonth(), d = cst.getUTCDate();
 
-        let target, statusText, countdownLabel;
+        // Next state change = the nearest window boundary hour after now (today or tomorrow).
+        let target = Infinity;
+        M.windows.forEach((w) => w.forEach((bh) => {
+          [0, 1].forEach((dd) => {
+            const t = Date.UTC(y, mo, d + dd, bh, 0, 0);
+            if (t > shiftedNow && t < target) target = t;
+          });
+        }));
+
+        let statusText, countdownLabel;
         if (isParty) {
-          target = h < 8
-            ? Date.UTC(y, mo, d, 8, 0, 0)
-            : Date.UTC(y, mo, d + 1, 8, 0, 0);
-          statusText = "🎉 IT IS PARTY TIME 🎉";
-          countdownLabel = "party ends in";
+          statusText = mode === "qwen" ? "🎉 IT IS PARTY TIME 🎉" : "🐋 IT IS OFF-PEAK 🐋";
+          countdownLabel = M.label + " ends in";
           statusEl.className = "statusband party";
         } else {
-          target = Date.UTC(y, mo, d, 22, 0, 0);
           statusText = "🐉 not yet. patience. 🐉";
-          countdownLabel = "party starts in";
+          countdownLabel = M.label + " starts in";
           statusEl.className = "statusband notyet";
         }
         statusEl.textContent = statusText;
@@ -538,10 +595,12 @@
           if (isParty) burst(canvas.width / 2, canvas.height * 0.3);
         }
 
-        const shareText = isParty
-          ? "🎉 it is currently PARTY TIME in China (" + pad(h) + ":" + pad(m) + " UTC+8, " + countdownEl.textContent.replace("party ends in ", "") + " left). the clock knows: " + SITE_URL
-          : "🐉 not party time yet — " + pad(h) + ":" + pad(m) + " UTC+8, " + formatDuration(target - shiftedNow) + " until it is: " + SITE_URL;
-        shareEl.dataset.text = shareText;
+        const left = formatDuration(target - shiftedNow);
+        const stamp = pad(h) + ":" + pad(m) + " UTC+8";
+        const name = mode === "qwen" ? "PARTY TIME" : "deepseek OFF-PEAK";
+        shareEl.dataset.text = isParty
+          ? "🎉 it is currently " + name + " in China (" + stamp + ", " + left + " left). the clock knows: " + SITE_URL
+          : "🐉 not " + name + " yet — " + stamp + ", " + left + " until it is: " + SITE_URL;
       }
 
       shareEl.addEventListener("click", (e) => {
@@ -554,6 +613,7 @@
         );
       });
 
+      applyMode();
       tick();
       setInterval(tick, 1000);
     </script>
