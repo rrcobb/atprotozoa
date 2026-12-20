@@ -99,6 +99,7 @@ function setMode(m) {
   st.mode = m;
   $('intro').hidden = m !== 'intro';
   $('win').hidden = m !== 'won';
+  if (m !== 'look') showSpot(null);
   $('modeBtn').textContent = m === 'look' ? '🧗 back to climbing' : '🔍 look closer';
   if (m === 'look') { st.zoom = Math.max(st.minZoom, st.baseZoom * 0.6); }
   if (m === 'play') { st.zoom = st.baseZoom; st.camX = st.x; st.camY = st.y - 60; if (!st.started) st.started = performance.now(); }
@@ -161,6 +162,69 @@ cv.addEventListener('pointermove', (e) => {
 const dropTouch = (e) => touches.delete(e.pointerId);
 cv.addEventListener('pointerup', dropTouch);
 cv.addEventListener('pointercancel', dropTouch);
+
+
+// ---------- invented detail ----------
+// The painting has no more pixels to give, so the extra detail is made up:
+// annotations pinned to places in the picture, shown in look mode. Coordinates
+// are painting pixels (896x1344).
+const SPOTS = [
+  { x: 585, y: 74, t: 'Gate Agent Ibis-7', b: 'Stamps boarding passes with a beak that has not stopped moving since 1974. Every pass is valid. Every flight is "boarding shortly." Has a pension plan; it is also on fire.' },
+  { x: 390, y: 81, t: 'Flight 0 to Elsewhere', b: 'The only plane with its tail toward the sky patch. Last call was announced in March. Ground crew insist it is "very nearly" ready.' },
+  { x: 202, y: 67, t: 'The Patch of Daylight', b: 'Rumored to be Terminal 1. Nobody who has reached it has filed a review. The lack of complaints is considered encouraging.' },
+  { x: 363, y: 437, t: 'The White Bird', b: 'Circles the smoke lazily, unbothered. Passengers believe it is an omen. It is a gull, and it is lost too.' },
+  { x: 699, y: 390, t: 'Control Tower (leaning)', b: 'Cleared 4,000 departures this year on paper. The radar screen shows only a single blip, which is the tower itself, falling slowly.' },
+  { x: 672, y: 672, t: 'Escalator 9B: UP', b: 'Out of service since the incline. Marked "UP" in four languages and "SORRY" in a fifth. Fastest route to the top if you do not look down.' },
+  { x: 403, y: 706, t: 'The Arrivals Fall', b: 'Baggage reclaim, but for the people. Please keep your carry-on with you at all times, and your hands where we can see them clawing.' },
+  { x: 228, y: 692, t: 'Duty Free (burning)', b: 'Everything is 40% off. The perfume is helping the fire. Receipts are not accepted, only prayers, and they too are 40% off.' },
+  { x: 128, y: 806, t: 'The Security Scanner', b: 'A pile of grey bins abandoned mid-queue. Shoes off, belts off, hope off. The machine beeps for everyone. Nobody has ever been waved through, but nobody has stopped trying.' },
+  { x: 222, y: 1109, t: 'Escalator 4A: UP (crowded)', b: 'Passengers walk up the down-moving steps, which is the only direction left. Standing on the right is a hanging offence.' },
+  { x: 349, y: 941, t: 'The Carousel', b: 'It coils round the abyss and delivers one bag per hour: always yours, always at the wrong airport.' },
+  { x: 665, y: 1190, t: 'The Departures Board', b: 'Reads: DELAYED, DELAYED, DELAYED, CANCELLED, DELAYED, "ON TIME" (flickering, a clear lie), DELAYED. The board has been dark since the incline; the passengers read it anyway.' },
+];
+let spotsOn = true, openSpot = null;
+function spotScreen(s) {
+  return { x: cv.width / 2 + (s.x - st.camX) * st.zoom, y: cv.height / 2 + (s.y - st.camY) * st.zoom };
+}
+function showSpot(s) {
+  openSpot = s;
+  $('noteT').textContent = s ? s.t : '';
+  $('noteB').textContent = s ? s.b : '';
+  $('note').hidden = !s;
+}
+function drawSpots(now) {
+  const r = 11 * st.dpr;
+  ctx.font = `${12 * st.dpr}px Georgia, serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  SPOTS.forEach((s, i) => {
+    const p = spotScreen(s);
+    if (p.x < -r || p.y < -r || p.x > cv.width + r || p.y > cv.height + r) return;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 500 + i);
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + pulse * 3 * st.dpr, 0, 7);
+    ctx.fillStyle = `rgba(233,196,106,${0.12 + pulse * 0.12})`; ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7);
+    ctx.fillStyle = s === openSpot ? '#e9c46a' : '#1d140de0'; ctx.fill();
+    ctx.lineWidth = 1.5 * st.dpr; ctx.strokeStyle = '#e9c46a'; ctx.stroke();
+    ctx.fillStyle = s === openSpot ? '#1d140d' : '#e9c46a';
+    ctx.fillText(String(i + 1), p.x, p.y + 1);
+  });
+}
+// a click (not a drag) in look mode opens the pin under the pointer
+function spotAt(p) {
+  const r = 14 * st.dpr;
+  let best = null, bd = r;
+  for (const s of SPOTS) { const q = spotScreen(s), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = s; } }
+  return best;
+}
+let downAt = null;
+cv.addEventListener('pointerdown', (e) => { downAt = ptrPos(e); });
+cv.addEventListener('pointerup', (e) => {
+  if (st.mode !== 'look' || !downAt) return;
+  const p = ptrPos(e);
+  if (Math.hypot(p.x - downAt.x, p.y - downAt.y) < 6 * st.dpr) showSpot(spotAt(p));
+  downAt = null;
+});
+$('noteX').onclick = () => showSpot(null);
 
 function toggleLook() {
   if (st.mode === 'look') setMode('play');
@@ -316,7 +380,8 @@ function draw(now) {
     $('alt').textContent = `${Math.max(0, Math.round((START.y - st.y) / (START.y - GOAL.y) * 100))}% up · ${st.t.toFixed(0)}s`;
     $('falls').textContent = st.falls ? `☠ ${st.falls}` : '';
   } else if (st.mode === 'look') {
-    $('alt').textContent = `${(z / (cv.width / W)).toFixed(1)}× · drag, scroll or pinch`;
+    if (spotsOn) drawSpots(now);
+    $('alt').textContent = `${(z / (cv.width / W)).toFixed(1)}× · drag, scroll or pinch · tap a numbered pin`;
     $('falls').textContent = '';
   }
 }
