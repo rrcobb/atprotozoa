@@ -1,21 +1,17 @@
-// app.js — simpack: read the simcluster labels (lib/labels.js, via the Worker's
-// /api/labels relay), let the user pick a month, and write starter packs to
-// their own PDS (lib/pack.js). OAuth is lib/oauth.js, scoped to create-only on
-// starterpack/list/listitem.
+// app.js — simpack: a live roster of the simcluster label (lib/labels.js, via
+// the Worker's /api/labels relay). The page's canonical pack links are static
+// HTML; starter-pack creation is disabled because every minted pack notifies
+// the accounts added to it.
 
 import { getProfilesBatch } from "./lib/identity.js";
-import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
-import { fetchLabels, activeLabels, select, chunk, monthName, monthsPresent, planPacks, LABEL_MEMBER, LABEL_FRIEND, PACK_SIZE } from "./lib/labels.js";
-import { createStarterPacks } from "./lib/pack.js";
+import { fetchLabels, activeLabels, select, monthName, monthsPresent, LABEL_MEMBER, LABEL_FRIEND } from "./lib/labels.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// Rows drawn in the preview: a DOM-size limit only. Packs always get every match.
+// Rows drawn in the preview: a DOM-size limit only; the count above is the full total.
 const PREVIEW_ROWS = 40;
 
-let session = null;
-let busy = false;
 let active = null; // Map from activeLabels()
 let rows = [];
 let previewSeq = 0;
@@ -26,62 +22,16 @@ function setStatus(text, isErr) {
   $("status").textContent = text || "";
 }
 
-function renderAuthBar() {
-  if (session) {
-    $("authBar").innerHTML = `signed in as <b>@${esc(session.handle)}</b> · <a class="linklike" id="signOutLink">sign out</a>`;
-    $("signOutLink").onclick = async () => { await clearSession(); session = null; renderAuthBar(); };
-  } else {
-    $("authBar").innerHTML = `
-      sign in to create the pack —
-      <input id="signinHandle" placeholder="you.bsky.social" autocomplete="username" />
-      <button class="btn ghost" id="signInBtn" type="button">sign in with bluesky</button>`;
-    const input = $("signinHandle");
-    if (window.attachHandleTypeahead) window.attachHandleTypeahead(input);
-    const go = async () => {
-      const h = input.value.trim().replace(/^@/, "");
-      if (!h) return;
-      setStatus("redirecting to your PDS…");
-      try { await login(h); } catch (e) { setStatus(e.message || String(e), true); }
-    };
-    $("signInBtn").onclick = go;
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-  }
-  $("createBtn").disabled = !session || busy || !rows.length;
-}
-
-$("ceeHook").addEventListener("click", () => {
-  const input = $("signinHandle");
-  if (!input) return;
-  input.value = "@cee.wtf";
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  input.focus();
-});
-
-const split = () => $("split").checked;
-const withFriends = () => split() || $("friends").checked;
+const withFriends = () => $("friends").checked;
 
 function vals() {
   return new Set(withFriends() ? [LABEL_MEMBER, LABEL_FRIEND] : [LABEL_MEMBER]);
-}
-
-function packs() {
-  const month = $("month").value;
-  const title = month === "all" ? "all time" : monthName(month);
-  return planPacks(rows, { split: split(), title, month, includeFriends: withFriends() });
 }
 
 function refresh() {
   rows = select(active, vals(), $("month").value);
   $("count").textContent = rows.length.toLocaleString();
   $("countLabel").textContent = rows.length === 1 ? "account" : "accounts";
-  $("friends").disabled = split();
-  if (split()) $("friends").checked = true;
-  const n = packs().length;
-  $("packPlan").textContent = rows.length
-    ? `${n} starter pack${n === 1 ? "" : "s"} of up to ${PACK_SIZE} accounts` + (split() ? ": Cell Block (simcluster) and Visiting Hours (friends)." : ".")
-    : "nobody was first labeled in that month.";
-  $("createBtn").disabled = !session || busy || !rows.length;
   renderPreview();
 }
 
@@ -100,36 +50,8 @@ async function renderPreview() {
 
 $("month").addEventListener("change", refresh);
 $("friends").addEventListener("change", refresh);
-$("split").addEventListener("change", refresh);
-
-$("createBtn").addEventListener("click", async () => {
-  if (!session || busy || !rows.length) return;
-  busy = true;
-  $("createBtn").disabled = true;
-  $("done").classList.remove("show");
-  try {
-    const made = await createStarterPacks(session, dpopFetch, packs(), (s) => setStatus(s));
-    setStatus("");
-    $("packLinks").innerHTML = made.map((m) => `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)} — ${m.count} accounts →</a>`).join("");
-    const text = `made a simcluster starter pack from the mods.ver.ooo label with simpack.bisks.net\n${made[0].url}`;
-    $("shareLink").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
-    $("done").classList.add("show");
-  } catch (e) {
-    setStatus("couldn't create the pack: " + (e.message || String(e)), true);
-  } finally {
-    busy = false;
-    $("createBtn").disabled = !session || !rows.length;
-  }
-});
 
 async function boot() {
-  try {
-    session = (await completeLoginIfCallback()) || (await getSession());
-  } catch (e) {
-    setStatus(e.message || String(e), true);
-    session = await getSession();
-  }
-  renderAuthBar();
   try {
     const labels = await fetchLabels((pages, n) => setStatus(`reading the labeler… page ${pages}, ${n} simcluster labels`));
     active = activeLabels(labels);
