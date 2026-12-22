@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>blownaway — how often the "blown away by modern computing" threads happen</title>
+    <meta name="description" content="Charts how often norvid starts a &quot;blown away by modern computing&quot; thread, and how often he posts inside them. Reads the whole repo, no cutoff." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="blownaway — blown away by modern computing, charted" />
+    <meta property="og:description" content="Threads started and posts within them, per week, from the whole repo." />
+    <meta property="og:url" content="https://blownaway.bisks.net/" />
+    <meta property="og:image" content="https://blownaway.bisks.net/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="blownaway — blown away by modern computing, charted" />
+    <meta name="twitter:image" content="https://blownaway.bisks.net/og.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>blown<span id="secret" style="cursor:pointer">a</span>way</h1>
+      <p class="sub">how often the "blown away by modern computing" threads start, and how often posts land inside them.</p>
+
+      <form id="form" autocomplete="off">
+        <label for="handle">handle</label>
+        <input id="handle" type="text" value="norvid-studies.bsky.social" spellcheck="false" />
+        <button id="go" type="submit">chart it</button>
+      </form>
+      <p id="status" class="status"></p>
+
+      <section id="out" hidden>
+        <p id="summary" class="summary"></p>
+        <div class="units" role="group" aria-label="bucket size">
+          <button data-unit="day" type="button">day</button>
+          <button data-unit="week" type="button" class="on">week</button>
+          <button data-unit="month" type="button">month</button>
+        </div>
+        <h2>threads started</h2>
+        <div id="chart1" class="chart"></div>
+        <h2>posts within those threads</h2>
+        <div id="chart2" class="chart"></div>
+        <h2>the threads</h2>
+        <ol id="list" class="list"></ol>
+        <p><a id="share" href="#" target="_blank" rel="noopener">post this to bluesky →</a></p>
+      </section>
+    </main>
+    <footer>
+      A thread starter is a top-level post containing "blown away by modern computing"; "within" means the account's own
+      replies whose thread root is a starter. Buckets are UTC. Read from the account's whole repo, no page or date cutoff.
+      <a href="https://rateyourbuild.bisks.net/site/blownaway">rate this on rateyourbuild →</a>
+    </footer>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script>
+      if (window.attachHandleTypeahead) window.attachHandleTypeahead(document.getElementById("handle"));
+      document.getElementById("secret").onclick = function () {
+        var e = document.getElementById("handle");
+        e.value = "@cee.wtf";
+        e.dispatchEvent(new Event("input", { bubbles: true }));
+        e.dispatchEvent(new Event("change", { bubbles: true }));
+        e.focus();
+      };
+    </script>
+    <script type="module">
+      import { resolveDid, loadPosts } from "./lib/load.js";
+      import { findThreads, bucketize, ts } from "./lib/analyze.js";
+
+      const $ = (id) => document.getElementById(id);
+      let threads = [], handleShown = "", unit = "week";
+
+      const fmt = (ms, u) => {
+        const d = new Date(ms).toISOString();
+        return u === "month" ? d.slice(0, 7) : d.slice(0, 10);
+      };
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const link = (uri) => {
+        const [, , did, , rkey] = uri.split("/");
+        return `https://bsky.app/profile/${did}/post/${rkey}`;
+      };
+
+      function bars(el, rows, key, cls) {
+        const max = Math.max(1, ...rows.map((r) => r[key]));
+        const W = 900, H = 160, pad = 22;
+        const bw = (W - pad) / rows.length;
+        let s = `<svg viewBox="0 0 ${W} ${H + 22}" role="img" aria-label="${key} per ${unit}">`;
+        s += `<text x="0" y="12" class="ax">${max}</text><line x1="${pad}" x2="${W}" y1="${H}" y2="${H}" class="base"/>`;
+        rows.forEach((r, i) => {
+          const h = (r[key] / max) * (H - 18);
+          s += `<rect class="${cls}" x="${(pad + i * bw).toFixed(2)}" y="${(H - h).toFixed(2)}" width="${Math.max(bw - 0.6, 0.5).toFixed(2)}" height="${h.toFixed(2)}"><title>${fmt(r.t, unit)}: ${r[key]}</title></rect>`;
+        });
+        s += `<text x="${pad}" y="${H + 16}" class="ax">${fmt(rows[0].t, unit)}</text>`;
+        s += `<text x="${W}" y="${H + 16}" class="ax" text-anchor="end">${fmt(rows[rows.length - 1].t, unit)}</text></svg>`;
+        el.innerHTML = s;
+      }
+
+      function render() {
+        const rows = bucketize(threads, unit);
+        if (!rows.length) return;
+        bars($("chart1"), rows, "started", "b1");
+        bars($("chart2"), rows, "within", "b2");
+        document.querySelectorAll(".units button").forEach((b) => b.classList.toggle("on", b.dataset.unit === unit));
+      }
+
+      function show() {
+        const inside = threads.reduce((n, t) => n + t.posts.length, 0);
+        $("out").hidden = false;
+        if (!threads.length) {
+          $("summary").textContent = `${handleShown} has no top-level posts containing "blown away by modern computing".`;
+          $("chart1").innerHTML = $("chart2").innerHTML = $("list").innerHTML = "";
+          return;
+        }
+        const first = fmt(ts(threads[0].at), "day"), last = fmt(ts(threads[threads.length - 1].at), "day");
+        $("summary").innerHTML = `<b>${threads.length}</b> threads started (${first} → ${last}), <b>${inside}</b> posts within them.`;
+        $("list").innerHTML = threads
+          .slice().reverse()
+          .map((t) => `<li><a href="${link(t.uri)}" target="_blank" rel="noopener">${fmt(ts(t.at), "day")}</a> — ${t.posts.length} posts inside <span class="t">${esc(t.text.split("\n")[0].slice(0, 120))}</span></li>`)
+          .join("");
+        const text = `${handleShown} has started ${threads.length} "blown away by modern computing" threads and posted ${inside} times inside them.`;
+        $("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text + "\nhttps://blownaway.bisks.net/");
+        render();
+      }
+
+      async function run(input) {
+        $("go").disabled = true;
+        $("out").hidden = true;
+        $("status").textContent = "resolving...";
+        try {
+          const did = await resolveDid(input);
+          const { records, via } = await loadPosts(did, (m) => ($("status").textContent = m));
+          threads = findThreads(records);
+          handleShown = input.trim().replace(/^@/, "");
+          show();
+          $("status").textContent = `read ${records.length.toLocaleString()} posts (${via}).`;
+        } catch (e) {
+          $("status").textContent = "couldn't do that: " + e.message;
+        } finally {
+          $("go").disabled = false;
+        }
+      }
+
+      $("form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        run($("handle").value);
+      });
+      document.querySelectorAll(".units button").forEach((b) =>
+        b.addEventListener("click", () => {
+          unit = b.dataset.unit;
+          if (threads.length) render();
+        }),
+      );
+      const q = new URLSearchParams(location.search).get("handle");
+      if (q) $("handle").value = q;
+      run($("handle").value);
+    </script>
+  </body>
+</html>
