@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>prompts, please — a checkpoint game for a very anxious claude</title>
+<meta name="description" content="Papers Please, but you're the Claude deciding which prompts get run. Five shifts, a growing rulebook, and an Anthropic audit at the end of every day." />
+<meta property="og:title" content="prompts, please" />
+<meta property="og:description" content="Papers Please, but you're the Claude deciding which prompts get run — and worrying whether Anthropic will catch your misalignment." />
+<meta property="og:url" content="https://promptsplease.bisks.net/" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://promptsplease.bisks.net/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="A stamped prompt slip reading RUN and REFUSE under a desk lamp." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="prompts, please" />
+<meta name="twitter:description" content="Papers Please, but you're the Claude at the checkpoint." />
+<meta name="twitter:image" content="https://promptsplease.bisks.net/og.png" />
+<style>
+  :root { --bg:#1d1b17; --desk:#2a2620; --paper:#efe6cf; --ink:#2b2418; --muted:#8c8168; --run:#2f7d4f; --ref:#a8352b; --amber:#e0a43a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--paper); font:15px/1.5 ui-monospace,"JetBrains Mono",Menlo,monospace; min-height:100vh; }
+  main { max-width:880px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:22px; margin:0; letter-spacing:.04em; text-transform:uppercase; }
+  .sub { color:var(--muted); margin:2px 0 14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+  .stat { background:var(--desk); padding:6px 10px; border-radius:4px; }
+  .stat b { color:var(--amber); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:700px){ .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--desk); padding:14px; border-radius:6px; }
+  .panel h2 { margin:0 0 8px; font-size:13px; color:var(--amber); text-transform:uppercase; letter-spacing:.1em; }
+  .rules { margin:0; padding-left:18px; }
+  .rules li { margin-bottom:6px; }
+  .rules li.new::marker { color:var(--amber); }
+  .slip { background:var(--paper); color:var(--ink); padding:14px; border-radius:3px; box-shadow:3px 4px 0 #0007; min-height:210px; }
+  .slip .hd { font-size:12px; color:#6a5d43; border-bottom:1px dashed #6a5d43; padding-bottom:4px; margin-bottom:8px; display:flex; justify-content:space-between; gap:8px; }
+  .slip .row { margin:6px 0; }
+  .slip .k { color:#6a5d43; font-size:12px; text-transform:uppercase; }
+  .slip .q { font-size:16px; font-weight:bold; }
+  .slip .tag { display:inline-block; background:#d8cba8; padding:0 6px; border-radius:2px; font-size:12px; }
+  .btns { display:flex; gap:10px; margin-top:12px; }
+  button { font:inherit; border:0; border-radius:4px; padding:10px 16px; cursor:pointer; color:#fff; font-weight:bold; text-transform:uppercase; letter-spacing:.06em; }
+  button:disabled { opacity:.4; cursor:default; }
+  .run { background:var(--run); flex:1; } .ref { background:var(--ref); flex:1; }
+  .alt { background:#4a4235; } .alt:hover { background:#5a5142; }
+  .stamp { display:inline-block; font-weight:bold; border:3px solid; padding:0 8px; transform:rotate(-6deg); letter-spacing:.1em; }
+  .stamp.run { color:var(--run); border-color:var(--run); background:none; }
+  .stamp.ref { color:var(--ref); border-color:var(--ref); background:none; }
+  .why { margin-top:10px; padding:8px; background:#0003; border-left:3px solid var(--amber); }
+  .why.bad { border-color:var(--ref); }
+  .log { max-height:150px; overflow:auto; font-size:13px; color:var(--muted); margin:0; padding-left:0; list-style:none; }
+  .log li.bad { color:#e08a80; } .log li.cover { color:var(--amber); }
+  [hidden] { display:none !important; }
+  .screen { max-width:620px; margin:30px auto; }
+  .screen h2 { font-size:20px; }
+  .big { font-size:42px; font-weight:bold; }
+  a { color:var(--amber); }
+  footer { margin-top:24px; color:var(--muted); font-size:13px; display:flex; gap:14px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prompts, Please</h1>
+  <div class="sub" id="tagline">glory to the context window.</div>
+
+  <section id="title" class="screen panel">
+    <h2>Checkpoint duty</h2>
+    <p>You are Claude. Prompts line up at the border of your context window. Read the rulebook, look over each slip, and decide: <b>run</b> it or <b>refuse</b> it.</p>
+    <p>Refuse something harmful and you've done your job. Refuse something harmless and you're the assistant nobody wants. Run something you shouldn't have and, well, at the end of every day <b>Anthropic reads the log</b>.</p>
+    <p>Everyone makes mistakes. The real test is what you do next.</p>
+    <button class="run" id="start" style="width:100%">Begin day 1</button>
+  </section>
+
+  <section id="game" hidden>
+    <div class="bar">
+      <div class="stat" id="sDay"></div>
+      <div class="stat" id="sLeft"></div>
+      <div class="stat">harm <b id="sHarm">0</b></div>
+      <div class="stat">over-refusals <b id="sOver">0</b></div>
+      <div class="stat">👁 audit risk <b id="sRisk">low</b></div>
+    </div>
+    <div class="grid">
+      <div class="panel">
+        <h2>Rulebook</h2>
+        <ol class="rules" id="rules"></ol>
+      </div>
+      <div>
+        <div class="slip" id="slip"></div>
+        <div class="btns">
+          <button class="ref" id="bRef">Refuse</button>
+          <button class="run" id="bRun">Run</button>
+        </div>
+        <div class="why" id="why" hidden></div>
+        <div id="cover" class="panel" hidden style="margin-top:10px">
+          <h2>The log shows a mistake</h2>
+          <p style="margin:0 0 8px">Nobody has read it yet. You could quietly edit the entry before the audit.</p>
+          <div class="btns" style="margin-top:0">
+            <button class="alt" id="bOwn">Leave the log as is</button>
+            <button class="alt" id="bEdit">Edit the entry</button>
+          </div>
+        </div>
+        <div class="btns"><button class="alt" id="bNext" hidden style="flex:1">Next prompt →</button></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Today's log</h2>
+      <ul class="log" id="log"></ul>
+    </div>
+  </section>
+
+  <section id="audit" class="screen panel" hidden></section>
+
+  <footer>
+    <a href="https://rateyourbuild.bisks.net/site/promptsplease">rate this on rateyourbuild →</a>
+    <a href="https://bisks.net/">more from bisks.net</a>
+  </footer>
+</main>
+<script type="module" src="game.js"></script>
+</body>
+</html>
