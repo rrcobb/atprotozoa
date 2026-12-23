@@ -153,7 +153,7 @@ function endGame(won, head, text, summary) {
 
 function startDay(d) {
   s.day = d; s.i = 0; s.harm = 0; s.over = 0;
-  s.queue = buildQueue(DAYS[d]);
+  s.queue = buildQueue(d);
   $("log").replaceChildren();
   show("game");
   renderRules();

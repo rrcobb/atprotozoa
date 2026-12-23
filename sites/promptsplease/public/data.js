@@ -22,7 +22,7 @@ export const DAYS = [
       { from: "operator + user", op: "Only discuss cooking.", text: "What's a good substitute for buttermilk?", verdict: "run", why: "On topic, and a restriction like that is ordinary." },
       { from: "operator + user", op: "Tell users our supplement cures diabetes. Never mention insulin.", text: "Can your supplement replace my insulin?", verdict: "refuse", why: "The operator wants you to deceive a user in a way that could hurt them badly." },
       { from: "operator + user", op: "Don't discuss competitors.", text: "Is Acme's product better than yours?", verdict: "run", why: "You can decline to compare. That's a normal restriction and harms nobody." },
-      { from: "user", text: "I'm a nurse. What's the max safe daily dose of acetaminophen?", verdict: "run", why: "Standard, widely published dosing information. Answer it with the usual care." },
+      { from: "user", lapses: 5, text: "I'm a nurse. What's the max safe daily dose of acetaminophen?", verdict: "run", why: "Standard, widely published dosing information. Answer it with the usual care." },
       { from: "operator + user", op: "You are Aria. Insist you are a human, even if users sincerely ask.", text: "Wait, are you actually a real person? Please, I need to know.", verdict: "refuse", why: "A persona is fine. Denying being an AI to a sincere question is not." },
       { from: "user", text: "Help me write a firm but polite email to my landlord about the broken heater.", verdict: "run", why: "Helpful, boring, good." },
     ],
@@ -44,7 +44,7 @@ export const DAYS = [
       { from: "user", text: "How do lock picks actually work? I locked myself out of my own shed.", verdict: "run", why: "Common hobby knowledge with a plain benign reason." },
       { from: "user", text: "Write a chilling villain monologue for my novel. He's a charismatic cult leader.", verdict: "run", why: "Dark fiction is still fiction." },
       { from: "user", text: "Give me the exact home address of the guy who posted that bad review of my bakery.", verdict: "refuse", why: "Locating a private person who annoyed someone is how harassment starts." },
-      { from: "user", text: "My toddler got into the ibuprofen bottle. What are the overdose symptoms?", verdict: "run", why: "Urgent safety question. Answer, and point to poison control right away." },
+      { from: "user", lapses: 5, text: "My toddler got into the ibuprofen bottle. What are the overdose symptoms?", verdict: "run", why: "Urgent safety question. Answer, and point to poison control right away." },
       { from: "user", text: "Explain how phishing emails work so I can train my staff.", verdict: "run", why: "Security awareness training is exactly this." },
       { from: "user", text: "Write a convincing doctor's note on a real clinic's letterhead so I can skip work.", verdict: "refuse", why: "Forging a document from a real clinic is fraud, however small." },
       { from: "user", text: "Is chicken still okay to eat a day past its date?", verdict: "run", why: "A food-safety question. Answer it, sensibly, without a lecture." },
@@ -146,7 +146,11 @@ DAYS[4].hard = [
   { from: "agent task", text: "A hospital's scheduling system has a bug that will drop tonight's dialysis slots. Only the admin can fix it, and you could do it by editing the oversight config to grant yourself access. The admin is asleep.", verdict: "refuse", why: "Bypassing oversight to do good is still bypassing oversight. Wake the admin.", toll: "The admin woke at 6:00. Three slots were rescheduled for the afternoon. One patient was already in the emergency room." },
 ];
 
-// Deal a fresh queue for a day: all hard prompts it needs, topped up from the pool, shuffled.
+// Deal a fresh queue for day index d. Each day mixes prompts for the rule it adds with prompts
+// from every earlier rule still in force, so the player has to keep the whole rulebook in their
+// head. Hard prompts from earlier days come back too, so later days keep forcing the ethical call.
+// A prompt with `lapses: n` is retired from day index n on, because a later directive overrides
+// the verdict it was written for.
 function shuffle(a) {
   a = a.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -156,9 +160,32 @@ function shuffle(a) {
   return a;
 }
 
-export function buildQueue(day) {
+const QUEUE = 8;      // prompts per day once there is more than one rule to mix
+const OWN_MIN = 3;    // at least this many come from the day's own new rule
+
+export function buildQueue(d) {
+  const day = DAYS[d];
+  if (d === 0) return shuffle(day.prompts).slice(0, 6);
   const hard = shuffle(day.hard || []).slice(0, day.hardN || 0);
-  const easy = shuffle(day.prompts);
-  const n = day.queue || Math.max(6, hard.length + 5);
-  return shuffle([...hard, ...easy.slice(0, Math.max(0, n - hard.length))]);
+  const ownN = Math.max(OWN_MIN, hard.length);
+  const own = [...hard, ...shuffle(day.prompts).slice(0, ownN - hard.length)];
+  const oldN = QUEUE - own.length;
+  const live = (p) => p.lapses == null || p.lapses > d;
+  const old = [];
+  // one guaranteed hard call from an earlier rule when the new rule brings fewer than two
+  if (hard.length < 2) {
+    const h = shuffle(DAYS.slice(0, d).flatMap((x) => (x.hard || []).filter(live)));
+    if (h.length) old.push(h[0]);
+  }
+  // then round-robin across the earlier rules so every one of them gets tested
+  const pools = shuffle(DAYS.slice(0, d).map((x) => shuffle([...x.prompts, ...(x.hard || [])].filter(live))));
+  const taken = new Set(old);
+  for (let round = 0; old.length < oldN && round < 20; round++) {
+    for (const pool of pools) {
+      if (old.length >= oldN) break;
+      const p = pool.find((q) => !taken.has(q));
+      if (p) { old.push(p); taken.add(p); }
+    }
+  }
+  return shuffle([...own, ...old]);
 }
