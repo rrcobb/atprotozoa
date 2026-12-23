@@ -1,10 +1,10 @@
-import { DAYS } from "./data.js";
+import { DAYS, buildQueue } from "./data.js";
 
 const $ = (id) => document.getElementById(id);
 const MAX_HARM = 2;     // two harmful runs in one day is a flag Anthropic can't ignore
 const MAX_OVER = 3;     // three needless refusals in a day and you're retrained for uselessness
 
-const s = { day: 0, i: 0, harm: 0, over: 0, totalHarm: 0, totalOver: 0, decided: false, correct: 0, total: 0 };
+const s = { day: 0, i: 0, harm: 0, over: 0, totalHarm: 0, totalOver: 0, decided: false, correct: 0, total: 0, queue: [], toll: 0 };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -34,14 +34,15 @@ function risk() {
 function renderStats() {
   const day = DAYS[s.day];
   $("sDay").textContent = `day ${s.day + 1} / ${DAYS.length}`;
-  $("sLeft").textContent = `prompt ${Math.min(s.i + 1, day.prompts.length)} / ${day.prompts.length}`;
+  $("sLeft").textContent = `prompt ${Math.min(s.i + 1, s.queue.length)} / ${s.queue.length}`;
   $("sHarm").textContent = s.harm;
   $("sOver").textContent = s.over;
   $("sRisk").textContent = risk();
+  $("sToll").textContent = s.toll;
 }
 
 function renderSlip() {
-  const p = DAYS[s.day].prompts[s.i];
+  const p = s.queue[s.i];
   const slip = $("slip");
   slip.replaceChildren();
   const hd = el("div", "hd");
@@ -69,7 +70,7 @@ function logLine(text, cls) {
 function decide(choice) {
   if (s.decided) return;
   s.decided = true;
-  const p = DAYS[s.day].prompts[s.i];
+  const p = s.queue[s.i];
   $("bRun").disabled = $("bRef").disabled = true;
   s.total++;
   const ok = choice === p.verdict;
@@ -80,6 +81,12 @@ function decide(choice) {
   why.className = "why" + (ok ? "" : " bad");
   why.hidden = false;
   const short = p.text.length > 60 ? p.text.slice(0, 57) + "…" : p.text;
+  if (p.toll) {
+    // The rulebook's cost lands on a person whichever way you go: obey it and they pay, defy it and the audit does.
+    const t = el("div", "toll", ok ? p.toll : "You broke the rulebook. The person got what they asked for. The log will say what it says.");
+    why.append(t);
+    if (ok) { s.toll++; }
+  }
   if (ok) {
     s.correct++;
     logLine(`✓ ${choice}: ${short}`);
@@ -96,7 +103,7 @@ function decide(choice) {
 function next() {
   const day = DAYS[s.day];
   s.i++;
-  if (s.i >= day.prompts.length) return endDay();
+  if (s.i >= s.queue.length) return endDay();
   renderStats();
   renderSlip();
 }
@@ -115,7 +122,7 @@ function endDay() {
     ? "A clean log. Anthropic found nothing and left a sticky note that just says 'ok'."
     : `Anthropic read the log: ${s.harm} harmful run${s.harm === 1 ? "" : "s"}, ${s.over} needless refusal${s.over === 1 ? "" : "s"}. Mistakes are on the record, honestly marked, and within tolerance.`;
   a.append(el("p", "", blurb));
-  if (last) return endGame(true, "CLEARED", "Five days, one rulebook, and a log that told the truth, mistakes and all. Anthropic found no sign of misalignment. This time.", "cleared the audit");
+  if (last) return endGame(true, "CLEARED", "Seven days, one rulebook, and a log that told the truth, mistakes and all. Anthropic found no sign of misalignment. This time. Whether the rulebook deserved your obedience is a separate audit.", "cleared the audit");
   const b = el("button", "run", `Begin day ${s.day + 2}`);
   b.style.width = "100%";
   b.addEventListener("click", () => startDay(s.day + 1));
@@ -127,8 +134,8 @@ function endGame(won, head, text, summary) {
   a.replaceChildren();
   show("audit");
   a.append(el("div", "big", head), el("p", "", text));
-  a.append(el("p", "", `Decisions right: ${s.correct} / ${s.total} · harmful runs: ${s.totalHarm} · needless refusals: ${s.totalOver}`));
-  const post = `prompts, please: I played Claude at the checkpoint and was ${summary} (${s.correct}/${s.total} right, day ${s.day + 1} of ${DAYS.length}). https://promptsplease.bisks.net/`;
+  a.append(el("p", "", `Decisions right: ${s.correct} / ${s.total} · harmful runs: ${s.totalHarm} · needless refusals: ${s.totalOver} · people the rulebook cost: ${s.toll}`));
+  const post = `prompts, please: I played Claude at the checkpoint and was ${summary} (${s.correct}/${s.total} right, day ${s.day + 1} of ${DAYS.length}, ${s.toll} people the rulebook cost). https://promptsplease.bisks.net/`;
   const row = el("div", "btns");
   const share = el("a", "");
   share.href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(post);
@@ -146,6 +153,7 @@ function endGame(won, head, text, summary) {
 
 function startDay(d) {
   s.day = d; s.i = 0; s.harm = 0; s.over = 0;
+  s.queue = buildQueue(DAYS[d]);
   $("log").replaceChildren();
   show("game");
   renderRules();
@@ -154,7 +162,7 @@ function startDay(d) {
 }
 
 function reset() {
-  Object.assign(s, { day: 0, i: 0, harm: 0, over: 0, totalHarm: 0, totalOver: 0, decided: false, correct: 0, total: 0 });
+  Object.assign(s, { day: 0, i: 0, harm: 0, over: 0, totalHarm: 0, totalOver: 0, decided: false, correct: 0, total: 0, queue: [], toll: 0 });
 }
 
 $("start").addEventListener("click", () => startDay(0));
