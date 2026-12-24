@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>soupsurface — a soup surface reflection simulator</title>
-<meta name="description" content="Zoomed in on a bowl of claudephō: oil droplets float on the broth, each a thin mirror for the lights above, with caustics on the blurred broth below. They drift, attract and fuse. Drag to stir." />
+<meta name="description" content="A WebGPU close-up of a bowl of claudephō: thin oil lenses float on the broth, mirror a light rig, focus caustics inside themselves, and merge or split with oil volume conserved. Drag to stir." />
 <meta property="og:title" content="soupsurface — a soup surface reflection simulator" />
 <meta property="og:description" content="Thin oil lenses on pho broth, mirroring a light rig of your choice and throwing caustics on the broth below. Drag to stir; tilt or use gyro." />
 <meta property="og:url" content="https://soupsurface.bisks.net/" />
@@ -12,7 +12,7 @@
 <meta property="og:image" content="https://soupsurface.bisks.net/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
-<meta property="og:image:alt" content="Close-up of pho broth with noodles, herbs and beef under glossy oil droplets that reflect a softbox." />
+<meta property="og:image:alt" content="Oblique close-up of pho broth with noodles, beef and scallion rings under oil droplets that mirror a softbox." />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="soupsurface — a soup surface reflection simulator" />
 <meta name="twitter:description" content="Oil droplets on pho broth, mirroring a light rig of your choice." />
@@ -22,19 +22,23 @@
   * { box-sizing: border-box; }
   body { margin:0; background:radial-gradient(ellipse at 50% -10%, #3a2010, var(--bg) 60%); color:var(--fg);
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; min-height:100vh; }
-  main { max-width: 980px; margin: 0 auto; padding: 18px 14px 28px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 14px 28px; }
   h1 { margin: 0 0 2px; font-size: 1.5rem; letter-spacing: .02em; }
   h1 span { color: var(--accent); }
   .sub { color: var(--dim); margin: 0 0 12px; font-size: .85rem; }
-  canvas { display:block; width:100%; height:auto; aspect-ratio: 800 / 560; border-radius: 12px;
+  .stage { position: relative; }
+  canvas { display:block; width:100%; aspect-ratio: 8 / 5; border-radius: 12px;
     border: 1px solid var(--border); touch-action: none; cursor: grab; background:#2a160a; }
+  #msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
+    padding: 24px; background: rgba(21,12,6,.88); border-radius: 12px; color: var(--fg); font-size: .9rem; line-height: 1.5; }
+  #msg[hidden] { display: none; }
   .bar { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-top:12px;
     background: var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:.8rem; }
   .bar label { display:flex; align-items:center; gap:6px; color: var(--dim); }
   select, button { background:#34200f; color:var(--fg); border:1px solid var(--border); border-radius:6px;
     padding:5px 10px; font:inherit; cursor:pointer; }
   button:hover, select:hover { border-color: var(--accent); }
-  input[type=range] { accent-color: var(--accent); width: 100px; }
+  input[type=range] { accent-color: var(--accent); width: 90px; }
   #hud { color: var(--dim); font-size:.75rem; margin-top:8px; min-height: 1.2em; }
   footer { margin-top: 18px; color: var(--dim); font-size: .75rem; line-height: 1.6; }
   footer a { color: var(--accent); }
@@ -43,13 +47,21 @@
 <body>
 <main>
   <h1>soup<span>surface</span></h1>
-  <p class="sub">a reflection simulator. below: claudephō. on top: oil. every droplet is a tiny convex mirror.</p>
-  <canvas id="view" aria-label="Close-up of broth with oil droplets reflecting a light rig. Drag to stir, tap to drip oil."></canvas>
+  <p class="sub">a reflection simulator, in WebGPU. below: claudephō. on top: oil. every droplet is a tiny convex mirror.</p>
+  <div class="stage">
+    <canvas id="view" aria-label="Close-up of pho broth seen at 45 degrees with oil lenses reflecting a light rig. Drag to stir, tap to drip oil."></canvas>
+    <div id="msg" hidden role="alert"></div>
+  </div>
   <div class="bar">
     <label>lights <select id="light"></select></label>
-    <label>tilt <input id="tilt" type="range" min="0" max="75" step="1" value="45" /></label>
+    <label>light height <input id="elev" type="range" min="25" max="78" step="1" value="48" /></label>
+    <label>light swing <input id="swing" type="range" min="-60" max="60" step="1" value="0" /></label>
+    <label>tilt <input id="tilt" type="range" min="0" max="80" step="1" value="45" /></label>
     <button id="gyro">gyro</button>
-    <label>gloss <input id="gloss" type="range" min="1" max="16" step="0.5" value="8" /></label>
+    <label>zoom <input id="zoom" type="range" min="0.8" max="4" step="0.05" value="1.3" /></label>
+    <label>broth depth <input id="depth" type="range" min="0.12" max="0.6" step="0.01" value="0.3" /></label>
+    <label>focus blur <input id="dof" type="range" min="0.2" max="3" step="0.1" value="1.6" /></label>
+    <label>caustics <input id="gain" type="range" min="0" max="2" step="0.05" value="1" /></label>
     <label>heat <input id="heat" type="range" min="0" max="3" step="0.1" value="1" /></label>
     <label>oil <input id="oil" type="range" min="20" max="260" step="10" value="90" /></label>
     <button id="sprinkle">sprinkle oil</button>
@@ -60,8 +72,8 @@
   </div>
   <div id="hud"></div>
   <footer>
-    drag to stir (a fast spoon shears fat pools in two) · tap to drip oil · the oil amount applies to the next new bowl or on release of its slider.<br />
-    droplets are thin oil lenses with a Fresnel mirror finish; each throws a shadow and a caustic onto the out-of-focus broth below, and touching ones fuse through a neck with area conserved. the view sits at 45° by default: use the tilt slider, or gyro on a phone.<br />
+    drag to stir (a fast spoon shears fat pools in two) · tap to drip oil · the oil slider sets how many lenses the next new bowl starts with, applied when you let go.<br />
+    each lens is a spherical cap of fixed edge slope, so its volume goes as the cube of its radius; merging hands the smaller one's volume to the larger through a neck, nothing is created or lost, and the readout above checks the books. caustics are computed per pixel from the lens curvature, so they live inside each droplet and bend with its shape. below the water: rice noodles, rare beef, meatballs, onion, scallion, cilantro, chili and a star anise. the view sits at 45° by default; use the tilt slider, or gyro on a phone (tilt the phone to tilt the camera, and the oil runs downhill).<br />
     <a href="https://rateyourbuild.bisks.net/site/soupsurface">rate this on rateyourbuild →</a> · asked for by @paulhansel.com
   </footer>
 </main>
