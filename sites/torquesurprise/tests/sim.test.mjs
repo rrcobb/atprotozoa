@@ -37,3 +37,15 @@ test("an over-eager yank overshoots into the other side", () => {
 });
 
 test("slack is the lane minus the car", () => assert.ok(Math.abs(SLACK - 0.9) < 1e-9));
+
+test("contact-acquisition kick fires only on first touch and is small", async () => {
+  const { armKick } = await import("../public/lib/sim.js");
+  const a = armKick(makeTrial(0, 1, () => 0.5), () => 0.9);
+  assert.ok(Math.abs(a.kick) >= 0.1 && Math.abs(a.kick) <= 0.3);
+  for (let i = 0; i < 60; i++) step(a, 0, 1 / 120);
+  assert.equal(a.kickLeft, 0);                       // untouched: no pulse yet
+  const b = armKick(makeTrial(0, 1, () => 0.5), () => 0.9);
+  const c = makeTrial(0, 1, () => 0.5);
+  step(b, 0.5, 1 / 120); step(c, 0.5, 1 / 120);
+  assert.ok(b.omega !== c.omega);                    // pulse changed the wheel
+});

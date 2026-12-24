@@ -1,5 +1,5 @@
 // TorqueSurpriseBench — canvas game loop, renderer and input. Physics is in sim.js.
-import { makeTrial, step, V, LANE_HALF, CAR_HALF, SLACK } from "./sim.js";
+import { makeTrial, armKick, step, V, LANE_HALF, CAR_HALF, SLACK } from "./sim.js";
 
 const WIN_AT = 5;        // good interventions that clear the bench (a product decision, not a limit)
 const LIVES = 3;
@@ -7,6 +7,7 @@ const PAN = 0.5;         // seconds for the camera to come up from the phone
 const ONCOMING = 29;     // m/s, ~65 mph
 const D2R = Math.PI / 180;
 const BEST_KEY = "tsb.best";
+const KICK_KEY = "tsb.kick";
 
 const $ = (id) => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -24,7 +25,7 @@ window.addEventListener("resize", resize);
 // ---------- run state ----------
 const run = { good: 0, crashes: 0, reactions: [], over: false, won: false };
 let phase = "intro";            // intro | phone | drive | result
-let trial = null, phoneLeft = 0, traffic = [], clock = 0, shake = 0;
+let sky = randomSky(), trial = null, phoneLeft = 0, traffic = [], clock = 0, shake = 0;
 
 function median(a) {
   if (!a.length) return null;
@@ -32,9 +33,17 @@ function median(a) {
   return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
 }
 
+// a fresh sky each test: random hue, sometimes washed out (overcast), sometimes deep (dusk-ish)
+function randomSky() {
+  const h = Math.floor(Math.random() * 360), sat = 25 + Math.random() * 50, lo = 45 + Math.random() * 25;
+  return { top: `hsl(${h} ${sat}% ${lo}%)`, bot: `hsl(${(h + 20) % 360} ${sat * 0.6}% ${Math.min(92, lo + 25)}%)` };
+}
+
 function startTrial() {
   const dir = Math.random() < 0.5 ? 1 : -1;
   trial = makeTrial(run.good, dir);
+  if ($("kick").checked) armKick(trial);
+  sky = randomSky();
   // oncoming stream: a car or truck every ~1-2 s, so the centre line is never "free"
   traffic = [];
   let t = 0.9;
@@ -104,7 +113,8 @@ function finish() {
   try { localStorage.setItem(BEST_KEY, String(best)); } catch {}
   $("ov-title").textContent = title;
   $("ov-body").textContent = body;
-  $("ov-stats").textContent = `first torque ${rx} after the drop · max drift ${dev.toFixed(2)} m of ${SLACK.toFixed(1)} m lane slack`;
+  const kk = s.kick && s.firstInput !== null ? ` · grab jolt ${s.kick > 0 ? "left" : "right"} ${Math.round(Math.abs(s.kick) * 100)}%` : "";
+  $("ov-stats").textContent = `first torque ${rx} after the drop${kk} · max drift ${dev.toFixed(2)} m of ${SLACK.toFixed(1)} m lane slack`;
   const share = $("share"), cont = $("go2");
   share.hidden = true; cont.hidden = true;
   if (run.won || run.over) {
@@ -126,6 +136,8 @@ function finish() {
 }
 
 function resetRun() { run.good = 0; run.crashes = 0; run.reactions = []; run.over = false; run.won = false; }
+$("kick").checked = localStorage.getItem(KICK_KEY) === "1";
+$("kick").addEventListener("change", () => { try { localStorage.setItem(KICK_KEY, $("kick").checked ? "1" : "0"); } catch {} });
 $("go").addEventListener("click", () => {
   if (run.won || run.over) resetRun();
   startTrial();
@@ -155,9 +167,9 @@ function quad(xa, xb, ya, yb, color) {
 
 function drawRoad() {
   const s = trial, hy = HOR();
-  const sky = ctx.createLinearGradient(0, 0, 0, hy);
-  sky.addColorStop(0, "#7fa8d8"); sky.addColorStop(1, "#d9e6f2");
-  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, hy + 1);
+  const skyColors = sky, grad = ctx.createLinearGradient(0, 0, 0, hy);
+  grad.addColorStop(0, skyColors.top); grad.addColorStop(1, skyColors.bot);
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, hy + 1);
   ctx.fillStyle = "#4d6b3a"; ctx.fillRect(0, hy, W, H - hy);
   // distant tree line
   ctx.fillStyle = "#2f4a2c";

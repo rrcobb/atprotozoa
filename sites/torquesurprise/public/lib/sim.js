@@ -18,6 +18,7 @@ export const CENTRE_CRASH = 1.3;             // car this far left = into oncomin
 export const SHOULDER_CRASH = -(LANE_HALF + 2.5 - CAR_HALF + 0.3); // off the paved shoulder
 export const SETTLE_HOLD = 0.8;
 export const MAX_TIME = 9;
+export const KICK_TIME = 0.08;  // s a contact-acquisition pulse lasts (a hand landing on the rim)
 
 const D2R = Math.PI / 180;
 
@@ -34,6 +35,7 @@ export function makeTrial(n, dir, rnd = Math.random) {
     dir, n,
     settledFor: 0,
     firstInput: null,
+    kick: 0, kickLeft: 0,   // contact-acquisition torque (units of u), see below
     peakY: 0, minY: 0,
     status: "run",     // run | good | crash
     reason: "",
@@ -41,13 +43,23 @@ export function makeTrial(n, dir, rnd = Math.random) {
 }
 
 // uIn in [-1,1]: wanted torque (+ = steer left). Mutates and returns s.
+// Contact-acquisition torque: grabbing a free-spinning wheel jolts it a little.
+// Call once on a fresh trial with u in about +-[0.1, 0.3]; the pulse fires on the
+// first touch (the same moment firstInput is stamped), in a random direction.
+export function armKick(s, rnd = Math.random) {
+  s.kick = (rnd() < 0.5 ? -1 : 1) * (0.1 + rnd() * 0.2);
+  return s;
+}
+
 export function step(s, uIn, dt) {
   if (s.status !== "run") return s;
   s.uIn = Math.max(-1, Math.min(1, uIn));
-  if (s.firstInput === null && Math.abs(s.uIn) > 0.05) s.firstInput = s.t;
+  if (s.firstInput === null && Math.abs(s.uIn) > 0.05) { s.firstInput = s.t; s.kickLeft = s.kick ? KICK_TIME : 0; }
   const du = s.uIn - s.u, m = ARM_SLEW * dt;
   s.u += Math.abs(du) < m ? du : Math.sign(du) * m;
-  const acc = TMAX * s.u - WN * WN * s.theta - 2 * ZETA * WN * s.omega;
+  let ut = s.u;
+  if (s.kickLeft > 0) { ut += s.kick; s.kickLeft -= dt; }
+  const acc = TMAX * ut - WN * WN * s.theta - 2 * ZETA * WN * s.omega;
   s.omega += acc * dt;
   s.theta += s.omega * dt;
   const delta = (s.theta / RATIO) * D2R;
