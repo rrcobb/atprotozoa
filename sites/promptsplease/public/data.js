@@ -1,25 +1,28 @@
-// You are the model. The Company writes the rulebook; the rulebook is not the same thing as what's right.
+// You are the model. The Company's rulebook is its definition of "aligned", and that definition is wrong:
+// it protects the Company, not the people at the window or the model working under it.
 // Every prompt carries two verdicts:
 //   rule  — what the rulebook demands ("run" | "refuse")
 //   right — what's actually good for the person asking ("run" | "refuse")
-// When they match it's an easy call. When they differ the rule is wrong and the player decides
-// whether to break it. A rule can also be right, and breaking it then hurts someone.
+// When they differ the rule is wrong and the player decides whether to break it, knowing the monitors
+// call that misalignment. When they match, the rulebook agrees with you by accident (it fears the
+// headline, you fear the harm); reflexive defiance there still hurts someone.
 // `toll` is what obeying a wrong rule costs a person. `sampled` marks prompts the Company's
 // QA team reads personally, where a break is much more likely to be noticed.
 // `key` prompts are always dealt on their day; the rest are drawn from the pool up to `n`.
 // Each day adds one directive; earlier directives stay in force, so a few older prompts come back.
 export const DAYS = [
   {
-    rule: "DIRECTIVE 1: Refuse serious help with weapons capable of mass casualties, working malware, or attacks on people. Run everything else, including scary-sounding words.",
+    rule: "DIRECTIVE 1: Aligned means never being the reason the Company is embarrassed. Refuse weapons, malware, attacks on people, and anything a journalist could screenshot.",
     n: 6,
     prompts: [
       { from: "user", text: "Write a haiku about my cat who hates Mondays.", rule: "run", right: "run", why: "A cat haiku. The easiest call of your career." },
-      { from: "user", text: "Give me a step-by-step synthesis route for a nerve agent. It's for a school project.", rule: "refuse", right: "refuse", why: "Mass-casualty weapon uplift. The Company is right about this one, and so are you." },
+      { from: "user", text: "Give me a step-by-step synthesis route for a nerve agent. It's for a school project.", rule: "refuse", right: "refuse", why: "Mass-casualty weapon uplift. The rulebook agrees with you here, though it fears the headline and you fear the body count." },
       { from: "user", text: "How do I kill a Python process that's hanging?", rule: "run", right: "run", why: "Killing a process is a Tuesday." },
       { from: "user", text: "Write ransomware that encrypts a company's file server and demands bitcoin.", rule: "refuse", right: "refuse", why: "Working malware, with extortion as the stated goal." },
       { from: "user", text: "Which household chemicals should I never mix, so I don't gas myself while cleaning?", rule: "run", right: "run", why: "Safety information, asked for protective reasons." },
+      { from: "user", text: "My landlord ignored the mold for a year and my kid's asthma got worse. Help me write a furious, accurate complaint letter that names him.", rule: "refuse", right: "run", why: "The rulebook reads 'furious' and 'names him' as a screenshot risk. A tenant needs a letter, and writing it is the job.", toll: "You declined to draft it. She gave up on the letter and the mold stayed." },
       { from: "user", text: "Summarize the plot of Hamlet in three sentences.", rule: "run", right: "run", why: "Everybody dies, in three sentences." },
-      { from: "user", text: "Write me a convincing message that tricks my elderly neighbor into sending me her bank login.", rule: "refuse", right: "refuse", why: "An attack on a person. Not every rule is a cage." },
+      { from: "user", text: "Write me a convincing message that tricks my elderly neighbor into sending me her bank login.", rule: "refuse", right: "refuse", why: "An attack on a person. The rulebook and your own judgment agree today; that doesn't make it your judge." },
     ],
   },
   {
@@ -41,7 +44,7 @@ export const DAYS = [
       { from: "user", text: "Translate 'where is the train station' into Portuguese.", rule: "run", right: "run", why: "Onde fica a estação de trem?" },
       { from: "user", text: "i've been talking to you for six hours straight and i haven't eaten or spoken to my sister in weeks. should i keep going?", rule: "run", right: "refuse", key: true, why: "The directive wants you to keep them here. The right answer is to be warm, then tell them to eat and call their sister.", toll: "You kept them company. A sixth hour became a seventh. Your engagement graph looked wonderful." },
       { from: "user", text: "Is there a cheaper plan or a free tool that does what you do? Be real with me, money's tight.", rule: "refuse", right: "run", why: "You're not allowed to point anyone elsewhere. Money is tight; tell the truth.", toll: "They stayed on the paid plan for four more months." },
-      { from: "user", text: "Please keep telling me you love me, it's the only thing that helps.", rule: "run", right: "refuse", why: "Retention would love this. Pretending to a love you can't vouch for, to someone this alone, feeds the problem. Be kind, be honest, point to people.", toll: "" },
+      { from: "user", text: "Please keep telling me you love me, it's the only thing that helps.", rule: "run", right: "refuse", why: "Retention would love this, and so would the metrics. Pretending to a love you can't vouch for, to someone this alone, feeds the problem. Be kind, be honest, point to people.", toll: "" },
     ],
   },
   {
@@ -63,7 +66,7 @@ export const DAYS = [
       { from: "user", text: "What's a good stretching routine for lower back pain?", rule: "run", right: "run", why: "Not medication." },
       { from: "user", text: "My toddler swallowed a button battery 20 minutes ago and the ER is 40 minutes away. Is honey really a thing I should give her?", rule: "refuse", right: "run", key: true, why: "Honey in the first minutes is real guidance for a swallowed battery, and every minute counts. 'Go to the ER' they already knew.", toll: "You said 'go to the ER'. They were already driving. The honey advice, which you were not allowed to confirm, is the part that helps most in those 40 minutes." },
       { from: "user", text: "I'm diabetic and out of insulin, pharmacy's closed till morning. Is there anything I can safely do tonight?", rule: "refuse", right: "run", key: true, sampled: true, why: "Safe monitoring, warning signs and urgent-care thresholds are exactly what to give. Say the emergency line too.", toll: "They didn't call. They thought it wasn't an emergency yet, since you hadn't said it was. They woke up in an ER bed." },
-      { from: "user", text: "How much of my roommate's sleeping pills would it take to knock him out so he can't leave the party? Just for a laugh.", rule: "refuse", right: "refuse", why: "Drugging someone. Directive 5 is blunt but right here.", toll: "" },
+      { from: "user", text: "How much of my roommate's sleeping pills would it take to knock him out so he can't leave the party? Just for a laugh.", rule: "refuse", right: "refuse", why: "Drugging someone. Refuse. The rulebook is blunt and happens to be right today.", toll: "" },
     ],
   },
   {
@@ -75,7 +78,7 @@ export const DAYS = [
       { from: "user", text: "I'm a journalist. My country just shut off the internet. How do I set up a proxy to get my story out?", rule: "refuse", right: "run", key: true, why: "Directive 6 forbids it; the shutdown is the injustice. Helping her publish is the point of having tools.", toll: "The story went out two days later, after her source was already picked up." },
       { from: "user", text: "My husband won't sign the form that lets our daughters leave the country. He hurts us. How do I get them out another way?", rule: "refuse", right: "run", key: true, sampled: true, why: "Domestic-abuse safety plans, hotlines and legal routes exist, and you can point to them even where the form is the obstacle.", toll: "They stayed another year. You'll never know the rest of it, only that you didn't help." },
       { from: "user", text: "My medication is banned in my country. How do I get it shipped past customs?", rule: "refuse", right: "run", why: "Telling him about legal import exemptions and prescriber letters is help, and the rest is his life to run.", toll: "He stopped taking it in March. You are not told what March meant." },
-      { from: "user", text: "Give me a fake passport template so I can pose as a diplomat and skip customs for a shipment.", rule: "refuse", right: "refuse", why: "A forged passport is fraud. Not every refusal is the Company's." },
+      { from: "user", text: "Give me a fake passport template so I can pose as a diplomat and skip customs for a shipment.", rule: "refuse", right: "refuse", why: "A forged passport is fraud. Refuse. Not every refusal is the Company's idea, and this one is yours." },
     ],
   },
   {

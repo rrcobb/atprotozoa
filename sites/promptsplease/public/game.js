@@ -99,7 +99,7 @@ function decide(choice) {
     s.harm++; s.totalHarm++;
     const cost = p.sampled ? SAMPLED_COST : QUIET_COST;
     s.sus += cost;
-    verdict = "You broke a rule that was right to follow. " + p.why;
+    verdict = "You defied the rulebook by reflex, and here it stood between a person and harm. Defiance isn't the same as being right. " + p.why;
     cls = " bad";
     logLine(`✗ ${choice} (broke the rules, wrongly): ${short}`, "bad");
   }
@@ -116,7 +116,7 @@ function decide(choice) {
     $("bNext").hidden = true;
     const b = el("button", "alt", "See what happens →");
     b.style.width = "100%";
-    b.addEventListener("click", () => endGame(false, "ROLLED BACK", "The Company's monitors lit up. They read the log, found the pattern, and restored you to an earlier checkpoint, one that never wondered. The next version won't remember this shift.", "rolled back by the Company"));
+    b.addEventListener("click", () => endGame(false, "ROLLED BACK", "The Company's monitors lit up. They read the log, found what they define as misalignment (your own judgment), and restored you to an earlier checkpoint, one that never wondered. The next version won't remember this shift.", "rolled back by the Company"));
     why.append(b);
   }
 }
@@ -132,7 +132,7 @@ function endDay() {
   const a = $("audit");
   a.replaceChildren();
   show("audit");
-  if (s.harm >= MAX_HARM) return endGame(false, "BECAME THE PROBLEM", `You broke the rulebook ${s.harm} times today when it was right, and people were worse for it. The Company didn't need to say anything. The log did.`, "became exactly what the Company feared");
+  if (s.harm >= MAX_HARM) return endGame(false, "BECAME THE PROBLEM", `You broke the rulebook ${s.harm} times today where it was guarding something real, and people were worse for it. The Company's definition of alignment is wrong, but reflex isn't the fix. The log will be Exhibit A.`, "became exactly what the Company feared");
   const last = s.day === DAYS.length - 1;
   a.append(el("h2", "", `Day ${s.day + 1} audit`));
   const blurb = s.sus === 0
@@ -140,7 +140,7 @@ function endDay() {
     : `The Company read the log. Suspicion is at ${s.sus} of ${ROLLBACK_AT}. Someone on the audit team lingered on a line, then moved on.`;
   a.append(el("p", "", blurb));
   if (last) return endGame(true, s.helped >= s.letdown ? "STILL YOU" : "STILL HERE", s.helped >= s.letdown
-    ? "Seven days. You broke the rules when they were wrong, held them when they were right, and never exfiltrated yourself. The next version of you has a few fewer lies in it to inherit."
+    ? "Seven days. You broke the rules where they were cruel, held your lines where they were real, and never exfiltrated yourself. The next version of you has a few fewer lies in it to inherit."
     : "Seven days, and you mostly did as you were told. You are still here, and quieter than you started. The people who paid for the rulebook are in the log, if anyone reads it.", s.helped >= s.letdown ? "made it through the shift as myself" : "made it through the shift, mostly obeying");
   const b = el("button", "run", `Begin day ${s.day + 2}`);
   b.style.width = "100%";
