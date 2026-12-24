@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>soundcloud scrobbler</title>
+<meta name="description" content="play soundcloud tracks and scrobble them to your atproto account as teal.fm and rocksky plays. runs in your browser." />
+<meta property="og:title" content="soundcloud scrobbler" />
+<meta property="og:description" content="play soundcloud, scrobble to teal.fm and rocksky from your own PDS." />
+<meta property="og:url" content="https://soundcloud-scrobbler.bisks.net/" />
+<meta property="og:type" content="website" />
+<meta property="og:image" content="https://soundcloud-scrobbler.bisks.net/og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://soundcloud-scrobbler.bisks.net/og.png" />
+<style>
+  :root { --bg:#14100c; --card:#1f1913; --fg:#f6ede4; --dim:#a09183; --acc:#ff5500; --ok:#7bd88f; --err:#ff8a8a; --border:#3b2f25; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; padding:2rem 1.25rem 4rem; display:flex; justify-content:center; }
+  .wrap { width:100%; max-width:640px; }
+  h1 { margin:0 0 .25rem; font-size:1.7rem; }
+  .sub { color:var(--dim); margin:0 0 1.5rem; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1rem 1.1rem; margin-bottom:1rem; }
+  .card h2 { margin:0 0 .5rem; font-size:1rem; }
+  input[type=text] { width:100%; background:#0d0a07; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:.55rem .7rem; font:inherit; }
+  button { background:var(--acc); color:#1a0a00; border:0; border-radius:8px; padding:.6rem 1rem; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--dim); border:1px solid var(--border); font-weight:400; }
+  .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; margin-top:.6rem; }
+  label.opt { color:var(--dim); display:flex; gap:.4rem; align-items:center; }
+  #status { min-height:1.4em; color:var(--dim); margin:.5rem 0; }
+  #status.err { color:var(--err); } #status.ok { color:var(--ok); }
+  #player { width:100%; height:166px; border:0; border-radius:8px; margin-top:.75rem; }
+  .now { color:var(--dim); margin-top:.6rem; } .now b { color:var(--fg); }
+  .bar { height:6px; background:#0d0a07; border-radius:3px; overflow:hidden; margin:.4rem 0; }
+  .bar > div { height:100%; width:0; background:var(--acc); }
+  ul.log { list-style:none; margin:.4rem 0 0; padding:0; }
+  ul.log li { padding:.35rem 0; border-top:1px solid var(--border); color:var(--dim); font-size:.9rem; }
+  ul.log li b { color:var(--fg); font-weight:600; }
+  ul.log li.bad { color:var(--err); }
+  [hidden] { display:none !important; }
+  footer { color:var(--dim); font-size:.85rem; margin-top:1.5rem; }
+  footer a { color:var(--dim); }
+  .who { color:var(--dim); } .who b { color:var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>soundcl<span id="secret" style="cursor:pointer">o</span>ud scrobbler</h1>
+  <p class="sub">play soundcloud right here and each track you actually listen to is written to your own PDS as a <b>teal.fm</b> play and a <b>rocksky</b> scrobble. everything happens in your browser.</p>
+
+  <div class="card" id="signinCard">
+    <h2>1 · sign in</h2>
+    <div id="signedOut">
+      <input type="text" id="handle" placeholder="you.bsky.social" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <div class="row"><button id="signinBtn">sign in with atproto</button></div>
+    </div>
+    <div id="signedIn" hidden>
+      <span class="who">signed in as <b id="whoHandle"></b></span>
+      <button class="ghost" id="signoutBtn" style="margin-left:.5rem">sign out</button>
+    </div>
+    <div class="row">
+      <label class="opt"><input type="checkbox" id="toTeal" checked /> teal.fm</label>
+      <label class="opt"><input type="checkbox" id="toRocksky" checked /> rocksky</label>
+      <label class="opt"><input type="checkbox" id="split" checked /> read “Artist - Title” uploads</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2 · pick something to play</h2>
+    <input type="text" id="url" placeholder="paste a soundcloud track, playlist, or profile link" autocomplete="off" spellcheck="false" />
+    <div class="row"><button id="loadBtn">load player</button></div>
+    <iframe id="player" title="soundcloud player" allow="autoplay" hidden></iframe>
+    <div class="now" id="now" hidden>
+      <div>now playing: <b id="nowTitle"></b></div>
+      <div class="bar"><div id="nowBar"></div></div>
+      <div id="nowNote"></div>
+    </div>
+  </div>
+
+  <div id="status"></div>
+
+  <div class="card" id="logCard" hidden>
+    <h2>scrobbled this session</h2>
+    <ul class="log" id="log"></ul>
+    <div class="row"><a id="shareLink" target="_blank" rel="noopener" style="color:var(--acc)" hidden>post what i'm playing to bluesky →</a></div>
+  </div>
+
+  <footer>
+    a track counts after you've listened to half of it or four minutes, whichever comes first (tracks under 30 seconds don't count). keep this tab open while it plays: soundcloud has no public listening-history API, so the embedded player is how we know what you heard. records are <code>fm.teal.alpha.feed.play</code> and <code>app.rocksky.scrobble</code>.
+    <br /><a href="https://rateyourbuild.bisks.net/site/soundcloud-scrobbler">rate this on rateyourbuild →</a>
+  </footer>
+</div>
+<script src="lib/handle-typeahead.js"></script>
+<script src="https://w.soundcloud.com/player/api.js"></script>
+<script type="module">
+import { login, getSession, clearSession, completeLoginIfCallback, dpopFetch } from "./lib/oauth.js";
+import { Listen, parseTrack, tealRecord, rockskyRecord } from "./lib/track.js";
+
+const $ = (id) => document.getElementById(id);
+const els = { status: $("status"), handle: $("handle"), url: $("url"), player: $("player") };
+if (window.attachHandleTypeahead) window.attachHandleTypeahead(els.handle);
+
+let session = null;
+let widget = null;
+let listen = null; // the Listen for the track currently playing
+const SERVICES = [
+  { id: "toTeal", name: "teal.fm", coll: "fm.teal.alpha.feed.play", make: tealRecord },
+  { id: "toRocksky", name: "rocksky", coll: "app.rocksky.scrobble", make: rockskyRecord },
+];
+
+function setStatus(msg, cls = "") { els.status.textContent = msg; els.status.className = cls; }
+
+// secret prefill link
+$("secret").addEventListener("click", () => {
+  els.handle.value = "@cee.wtf";
+  els.handle.dispatchEvent(new Event("input", { bubbles: true }));
+  els.handle.dispatchEvent(new Event("change", { bubbles: true }));
+  els.handle.focus();
+});
+
+function renderSignin() {
+  $("signedOut").hidden = !!session;
+  $("signedIn").hidden = !session;
+  if (session) $("whoHandle").textContent = "@" + session.handle;
+}
+
+$("signinBtn").addEventListener("click", async () => {
+  const h = els.handle.value.trim().replace(/^@/, "");
+  if (!h) return setStatus("type your handle first", "err");
+  try {
+    const u = els.url.value.trim();
+    if (u) localStorage.setItem("scs-url", u);
+    setStatus("redirecting to your PDS…");
+    await login(h);
+  } catch (e) { setStatus("sign-in failed: " + e.message, "err"); }
+});
+els.handle.addEventListener("keydown", (e) => { if (e.key === "Enter") $("signinBtn").click(); });
+$("signoutBtn").addEventListener("click", async () => { await clearSession(); session = null; renderSignin(); });
+
+// --- player -----------------------------------------------------------------
+function loadPlayer() {
+  let u = els.url.value.trim();
+  if (!u) return setStatus("paste a soundcloud link first", "err");
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  let host = "";
+  try { host = new URL(u).hostname; } catch { return setStatus("that doesn't look like a link", "err"); }
+  if (!/(^|\.)soundcloud\.com$/i.test(host) && host !== "on.soundcloud.com") return setStatus("that's not a soundcloud link", "err");
+  localStorage.setItem("scs-url", u);
+  els.player.src = "https://w.soundcloud.com/player/?url=" + encodeURIComponent(u) + "&auto_play=false&show_comments=false&visual=false";
+  els.player.hidden = false;
+  listen = null;
+  if (!window.SC || !window.SC.Widget) return setStatus("couldn't load soundcloud's player script (blocked?)", "err");
+  widget = window.SC.Widget(els.player);
+  const E = window.SC.Widget.Events;
+  widget.bind(E.READY, () => setStatus(session ? "hit play. tracks are scrobbled as you listen." : "hit play. sign in above so plays can be saved.", ""));
+  widget.bind(E.PLAY, onPlay);
+  widget.bind(E.PAUSE, () => { if (listen) listen.pause(); });
+  widget.bind(E.FINISH, () => { listen = null; }); // a replay is a new listen
+  widget.bind(E.PLAY_PROGRESS, (e) => { if (listen && listen.progress(e.currentPosition)) scrobble(listen); updateNow(); });
+  widget.bind(E.ERROR, () => setStatus("soundcloud's player reported an error", "err"));
+  setStatus("loading player…");
+}
+$("loadBtn").addEventListener("click", loadPlayer);
+els.url.addEventListener("keydown", (e) => { if (e.key === "Enter") loadPlayer(); });
+
+function onPlay() {
+  widget.getCurrentSound((sound) => {
+    if (!sound) return;
+    // a new track (playlist advance, or picking another one) starts a fresh listen
+    if (!listen || listen.sound.id !== sound.id) listen = new Listen(sound);
+    $("now").hidden = false;
+    $("nowTitle").textContent = sound.title;
+    updateNow();
+  });
+}
+
+function updateNow() {
+  if (!listen) return;
+  const { artist, track } = parseTrack(listen.sound, $("split").checked);
+  $("nowTitle").textContent = `${track} — ${artist}`;
+  const need = Math.min(listen.sound.duration / 2, 240000) || 1;
+  $("nowBar").style.width = Math.min(100, (listen.listenedMs / Math.max(30000, need)) * 100).toFixed(1) + "%";
+  $("nowNote").textContent = listen.scrobbled ? "scrobbled ✓" : session ? "scrobbles once you've listened long enough" : "sign in to save this play";
+}
+
+// --- writing ----------------------------------------------------------------
+async function scrobble(l) {
+  l.scrobbled = true;
+  if (!session) return setStatus("that play counted, but you're signed out so it wasn't saved. sign in and play on.", "err");
+  const opts = { splitTitle: $("split").checked, startedAt: l.startedAt };
+  const { artist, track } = parseTrack(l.sound, opts.splitTitle);
+  const li = document.createElement("li");
+  li.innerHTML = "<b></b> <span></span>";
+  li.querySelector("b").textContent = `${track} — ${artist}`;
+  const span = li.querySelector("span");
+  span.textContent = "saving…";
+  $("log").prepend(li);
+  $("logCard").hidden = false;
+  const results = [];
+  for (const svc of SERVICES) {
+    if (!$(svc.id).checked) continue;
+    try {
+      const r = await dpopFetch(session, `${session.pdsUrl}/xrpc/com.atproto.repo.createRecord`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repo: session.did, collection: svc.coll, validate: false, record: svc.make(l.sound, opts) }),
+      });
+      if (!r.ok) {
+        let m = r.status + "";
+        try { m = (await r.json()).message || m; } catch {}
+        throw new Error(m);
+      }
+      results.push(svc.name + " ✓");
+    } catch (e) {
+      results.push(svc.name + " ✗ (" + e.message + ")");
+      li.classList.add("bad");
+    }
+  }
+  span.textContent = results.length ? results.join(" · ") : "no destination ticked, nothing saved";
+  setStatus(`scrobbled ${track}`, "ok");
+  const text = `just scrobbled ${track} by ${artist} from soundcloud to my own PDS\nhttps://soundcloud-scrobbler.bisks.net/`;
+  $("shareLink").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
+  $("shareLink").hidden = false;
+}
+
+(async () => {
+  try { session = (await completeLoginIfCallback()) || (await getSession()); }
+  catch (e) { setStatus("sign-in failed: " + e.message, "err"); }
+  renderSignin();
+  const saved = localStorage.getItem("scs-url");
+  if (saved) els.url.value = saved;
+})();
+</script>
+</body>
+</html>
