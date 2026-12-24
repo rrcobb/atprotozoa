@@ -54,7 +54,7 @@ new ResizeObserver(resize).observe(canvas.parentElement);
 window.addEventListener("resize", resize);
 
 $("light").addEventListener("change", (e) => { rig = e.target.value; syncHash(); });
-$("tilt").addEventListener("input", (e) => { tilt = +e.target.value; });
+$("tilt").addEventListener("input", (e) => { if (gyroOn) gyroOff(); tilt = +e.target.value; });
 $("tilt").addEventListener("change", syncHash);
 $("heat").addEventListener("input", (e) => { heat = +e.target.value; });
 $("oil").addEventListener("change", () => newBowl(seed));
@@ -71,22 +71,25 @@ $("share").addEventListener("click", () => {
   window.open("https://bsky.app/intent/compose?text=" + encodeURIComponent(text), "_blank", "noopener");
 });
 
-// --- phone attitude: tilt the phone to tilt the camera, and the oil runs downhill ---
-let gyroOn = false, smooth = null, gotEvent = false;
+// --- phone attitude: the phone is a window onto the bowl, so every rotation of it
+// (pitch, roll, heading) moves the camera; the bowl itself stays level ---
+let gyroOn = false, smooth = null, gotEvent = false, alpha0 = null, gyroCam = null;
+const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
   gotEvent = true;
-  const a = S.attitude(e.beta, e.gamma);
-  smooth = smooth === null ? a : { tilt: smooth.tilt + (a.tilt - smooth.tilt) * 0.2, ux: smooth.ux + (a.ux - smooth.ux) * 0.2, uy: smooth.uy + (a.uy - smooth.uy) * 0.2 };
-  tilt = clamp(smooth.tilt, 0, 80);
-  $("tilt").value = tilt;
-  // the plane's +y is up the screen: the low side of the phone is where the oil collects
-  sim.gravity = [-smooth.ux * 0.12, -smooth.uy * 0.12];
+  // alpha is relative to wherever the phone was pointing when gyro was switched on
+  if (alpha0 === null) alpha0 = e.alpha || 0;
+  const a = S.deviceCamera((e.alpha || 0) - alpha0, e.beta, e.gamma, screen.orientation ? screen.orientation.angle : (window.orientation || 0));
+  smooth = smooth === null ? a : {
+    fwd: unit(smooth.fwd.map((v, i) => v + (a.fwd[i] - v) * 0.25)),
+    up: unit(smooth.up.map((v, i) => v + (a.up[i] - v) * 0.25)),
+  };
+  gyroCam = smooth;
 }
 function gyroOff() {
   window.removeEventListener("deviceorientation", onOrient);
-  gyroOn = false; smooth = null; gotEvent = false;
-  if (sim) sim.gravity = [0, 0];
+  gyroOn = false; smooth = null; gotEvent = false; alpha0 = null; gyroCam = null;
   $("gyro").textContent = "gyro";
 }
 $("gyro").addEventListener("click", async () => {
@@ -153,7 +156,12 @@ function frame(now) {
     time += dt;
   }
   const o = opt();
-  cam = S.makeCamera(tilt, o.zoom, canvas.width / canvas.height);
+  const aspect = canvas.width / canvas.height;
+  if (gyroCam) {
+    cam = S.makeCameraBasis(gyroCam.fwd, gyroCam.up, o.zoom, aspect);
+    tilt = (Math.acos(clamp(-cam.fwd[2], -1, 1)) * 180) / Math.PI;
+    $("tilt").value = tilt;
+  } else cam = S.makeCamera(tilt, o.zoom, aspect);
   gpu.render({
     sim, cam, time, theta: 0.16, dof: o.dof, depth: o.depth, gain: o.gain, heat,
     exposure: 1, rig, rigElev: o.rigElev, rigAz: o.rigSwing,

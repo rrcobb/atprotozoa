@@ -73,7 +73,10 @@ export function createSim(seed, count) {
       const x = BOWL.cx + Math.cos(a) * d, y = BOWL.cy + Math.sin(a) * d;
       if (sim.drops.every((o) => Math.hypot(o.x - x, o.y - y) > radius(o.V) + r + 0.004)) {
         const d = mk(sim, x, y, vol(r));
-        roughen(sim, d, 0.3 * d.hard);
+        // skinned plates start as ovals and lobed slabs, fluid oil as slightly wobbly lenses
+        roughen(sim, d, 0.3 + 0.9 * d.hard);
+        bump(d, 2, sim.rand() * 6.2832, 0.35 * d.hard);
+        limitShape(d);
         sim.drops.push(d);
         break;
       }
@@ -107,11 +110,13 @@ function bump(d, k, ang, amt) {
   const i = k - 2;
   d.m[2 * i] += amt * Math.cos(k * ang); d.m[2 * i + 1] += amt * Math.sin(k * ang);
 }
-// rho must stay well above zero: 0.6 total amplitude leaves the thinnest neck at 0.4 R
+// rho must stay above the shader's 0.2 floor: 0.8 total amplitude leaves the thinnest
+// neck at 0.2 R, which is as pinched as a plate can get while still one piece
+const SHAPE_MAX = 0.8;
 function limitShape(d) {
   let s = 0;
   for (let i = 0; i < MODES; i++) s += Math.hypot(d.m[2 * i], d.m[2 * i + 1]);
-  if (s > 0.6) for (let i = 0; i < 2 * MODES; i++) d.m[i] *= 0.6 / s;
+  if (s > SHAPE_MAX) for (let i = 0; i < 2 * MODES; i++) d.m[i] *= SHAPE_MAX / s;
 }
 function spinShape(d, dt) {
   d.w = Math.max(-3, Math.min(3, d.w)) * Math.exp(-0.8 * dt);
@@ -259,7 +264,7 @@ export function step(sim, dt, heat = 1) {
     d.x += d.vx * dt; d.y += d.vy * dt;
     // the outline relaxes toward round at a rate set by the skin: fluid oil in a second
     // or so, a hard plate over tens of seconds. Heat jostles the fluid ones.
-    const soft = 1 - d.hard, rate = 0.05 + 0.9 * soft * soft;
+    const soft = 1 - d.hard, rate = 0.012 + 0.9 * soft * soft;
     for (let i = 0; i < MODES; i++) {
       const f = Math.exp(-rate * (1 + 0.3 * i) * dt);
       d.m[2 * i] *= f; d.m[2 * i + 1] *= f;
@@ -309,7 +314,7 @@ export function step(sim, dt, heat = 1) {
           const jn = (-1.1 * vn) / (1 / ma + 1 / mb);
           a.vx -= nx * jn / ma; a.vy -= ny * jn / ma; b.vx += nx * jn / mb; b.vy += ny * jn / mb;
           // an impact crumples: flatten at the contact, lobes elsewhere
-          const hit = Math.min(-vn * 4, 0.25);
+          const hit = Math.min(-vn * 6, 0.4);
           bump(a, 2, ang, -hit * 0.5); bump(b, 2, ang + Math.PI, -hit * 0.5);
           roughen(sim, a, hit * 0.3); roughen(sim, b, hit * 0.3);
         }
@@ -418,6 +423,42 @@ export function makeCamera(tiltDeg, zoom, aspect) {
   const origin = [BOWL.cx - fwd[0] * dist, BOWL.cy - fwd[1] * dist, -fwd[2] * dist];
   return { origin, fwd, right, up, tanH: TAN_H, aspect };
 }
+// Smallest distance that keeps the bowl circle inside the frame for any camera basis
+// (including a rolled one): each rim point P projects to dot(P, axis) / depth, with
+// depth = dist + dot(P, fwd), so each frame limit is linear in dist.
+export function fitDistanceBasis(fwd, right, up, aspect) {
+  const lim = FRAME_MARGIN * TAN_H;
+  let dist = 0.05;
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * 2 * Math.PI;
+    const P = [BOWL_FRAME_R * Math.cos(a), BOWL_FRAME_R * Math.sin(a), 0];
+    const dp = (v) => P[0] * v[0] + P[1] * v[1] + P[2] * v[2];
+    dist = Math.max(dist, Math.abs(dp(right)) / (lim * aspect) - dp(fwd), Math.abs(dp(up)) / lim - dp(fwd));
+  }
+  return dist;
+}
+const norm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+// A camera that follows a whole rotation: view direction fwd and screen-up hint up, both in
+// plane coordinates (x right, y away, z up). The view is held above the horizon (82 degrees
+// from straight down at most, like the tilt slider) and keeps its roll and heading.
+export function makeCameraBasis(fwdIn, upIn, zoom, aspect) {
+  let fwd = norm3(fwdIn);
+  const zmax = -Math.cos((82 * Math.PI) / 180);
+  if (fwd[2] > zmax) {
+    const h = Math.hypot(fwd[0], fwd[1]);
+    const sn = Math.sin((82 * Math.PI) / 180);
+    fwd = h < 1e-6 ? [0, sn, zmax] : [(fwd[0] / h) * sn, (fwd[1] / h) * sn, zmax];
+  }
+  let right = cross3(fwd, upIn);
+  if (Math.hypot(...right) < 1e-4) right = cross3(fwd, [0, 0, 1]);
+  right = norm3(right);
+  const up = cross3(right, fwd);
+  const dist = fitDistanceBasis(fwd, right, up, aspect) / zoom;
+  const origin = [BOWL.cx - fwd[0] * dist, BOWL.cy - fwd[1] * dist, -fwd[2] * dist];
+  return { origin, fwd, right, up, tanH: TAN_H, aspect };
+}
+
 // screen position (0..1, y down) to a point on the soup plane, or null above the horizon
 export function screenToPlane(cam, nx, ny) {
   const sx = (nx * 2 - 1) * cam.aspect * cam.tanH, sy = (1 - ny * 2) * cam.tanH;
@@ -438,4 +479,26 @@ export function attitude(beta, gamma) {
   // world-up expressed in device axes (x right, y toward the top of the screen):
   // oil runs the way the phone's low side points
   return { tilt, ux: -Math.sin(g) * cb, uy: Math.sin(b) };
+}
+
+// Full device rotation from deviceorientation (alpha about z, beta about x, gamma about y,
+// applied Z-X'-Y'' per the spec), then the screen's own rotation about its normal.
+// Returns the phone's view through the back of the screen into the plane: the camera looks
+// along -(screen normal), its right is the screen's right and its up is the screen's top.
+// World axes are x east, y north, z up; with the phone flat and its top pointing north that
+// is straight down with +y up the screen, the same as tilt 0.
+export function deviceCamera(alpha, beta, gamma, screenDeg = 0) {
+  const r = (d) => (d * Math.PI) / 180;
+  const ca = Math.cos(r(alpha)), sa = Math.sin(r(alpha));
+  const cb = Math.cos(r(beta)), sb = Math.sin(r(beta));
+  const cg = Math.cos(r(gamma)), sg = Math.sin(r(gamma));
+  // columns of R = Rz(alpha) Rx(beta) Ry(gamma): device x, y, z axes in world coordinates
+  const X = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg];
+  const Y = [-sa * cb, ca * cb, sb];
+  const Z = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+  const c = Math.cos(r(screenDeg)), s = Math.sin(r(screenDeg));
+  // the screen turned by screenDeg: its right/top are mixes of the device x/y
+  const right = [0, 1, 2].map((i) => X[i] * c - Y[i] * s);
+  const up = [0, 1, 2].map((i) => X[i] * s + Y[i] * c);
+  return { fwd: [-Z[0], -Z[1], -Z[2]], right, up };
 }

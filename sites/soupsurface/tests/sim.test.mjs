@@ -73,7 +73,7 @@ test("oil shapes: outlines stay non-circular for skinned oil, areas are preserve
   for (let i = 0; i < 1800; i++) S.step(sim, 1 / 30, 1.5);
   assert.ok(Math.abs(S.totalVolume(sim) / v0 - 1) < 1e-9);
   for (const d of sim.drops) {
-    for (let k = 0; k < 16; k++) assert.ok(S.edge(d, (k / 16) * 6.2832) > 0.3 * S.dropRadius(d), "outline pinched shut");
+    for (let k = 0; k < 16; k++) assert.ok(S.edge(d, (k / 16) * 6.2832) > 0.12 * S.dropRadius(d), "outline pinched shut");
     assert.ok(Math.hypot(d.x - 0.5, d.y - 0.5) <= S.BOWL.r + 1e-6, "outside bowl");
   }
 });
@@ -90,4 +90,30 @@ test("a skinned pair presses without fusing at first; fluid oil fuses on touch",
   const plates = mkPair(0.9); S.step(plates, 1 / 30, 0);
   assert.equal(plates.merging.length, 0);
   assert.equal(plates.drops.length, 2);
+});
+
+test("device camera: flat is straight down, roll and heading carry through", () => {
+  const f = S.deviceCamera(0, 0, 0);
+  assert.ok(Math.abs(f.fwd[2] + 1) < 1e-9 && Math.abs(f.up[1] - 1) < 1e-9);
+  // turning a flat phone (alpha) swings the screen-up around, still looking straight down
+  const t = S.deviceCamera(90, 0, 0);
+  assert.ok(Math.abs(t.fwd[2] + 1) < 1e-9 && Math.abs(t.up[0] + 1) < 1e-9);
+  // gamma rolls the view; beta pitches it, and the two give a different camera than pitch alone
+  const g = S.deviceCamera(0, 30, 40), p = S.deviceCamera(0, 30, 0);
+  assert.ok(Math.abs(g.fwd[0] - p.fwd[0]) > 0.1);
+  for (const c of [f, t, g, p]) assert.ok(Math.abs(Math.hypot(...c.fwd) - 1) < 1e-9 && Math.abs(Math.hypot(...c.up) - 1) < 1e-9);
+});
+test("makeCameraBasis frames the bowl at any roll and holds the view above the horizon", () => {
+  for (const roll of [0, 0.7, 1.9, 3.1]) {
+    const c = S.makeCameraBasis([0, 0.5, -0.87], [Math.sin(roll), Math.cos(roll), 0.3], 1, 1.6);
+    assert.ok(c.origin[2] > 0);
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * 6.2832, P = [S.BOWL_FRAME_R * Math.cos(a), S.BOWL_FRAME_R * Math.sin(a), 0];
+      const d = (v) => P[0] * v[0] + P[1] * v[1] + P[2] * v[2];
+      const depth = d(c.fwd) + Math.hypot(...c.origin.map((v, k) => v - (k < 2 ? 0.5 : 0))) ;
+      assert.ok(Math.abs(d(c.right)) / depth <= c.tanH * c.aspect && Math.abs(d(c.up)) / depth <= c.tanH);
+    }
+  }
+  const h = S.makeCameraBasis([0, 1, 0], [0, 0, 1], 1, 1.6); // phone upright: view clamps, never sideways
+  assert.ok(h.fwd[2] < -0.13 && h.origin[2] > 0);
 });
