@@ -1,6 +1,6 @@
 // WebGPU plumbing: bake the bowl's contents, then draw one full-screen triangle per frame.
 import { BLIT, BAKE, MAIN } from "./shaders.js";
-import { RIGS, CAP, GRID, STRIDE, packDrops } from "./sim.js";
+import { RIGS, CAP, GRID, STRIDE, DROP_FLOATS, packDrops } from "./sim.js";
 
 const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
@@ -46,7 +46,7 @@ export async function createRenderer(canvas, { coarse = false } = {}) {
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
   const bakeU = [0, 1].map(() => device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
 
-  const dropBuf = new Float32Array(CAP * 4);
+  const dropBuf = new Float32Array(CAP * DROP_FLOATS);
   const cellBuf = new Uint32Array(GRID * GRID * STRIDE);
   const dropGpu = device.createBuffer({ size: dropBuf.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const cellGpu = device.createBuffer({ size: cellBuf.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });

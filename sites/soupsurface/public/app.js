@@ -36,14 +36,22 @@ function newBowl(s) {
   syncHash();
 }
 
-// --- canvas size: fill the column, scale the pixel count down if frames run long ---
+// --- canvas size: fill the column; the frame's shape follows the window so the whole bowl fits ---
+// A wide 8:5 frame on a phone held upright is a thin strip, and a tall window would push the
+// canvas below the fold. The aspect is the column width over ~70% of the window height,
+// kept between portrait 3:4 and the desktop 8:5. makeCamera's fit then frames the bowl in
+// whatever shape that is.
 let scale = coarse ? 0.7 : 1, slow = 0, fast = 0;
 function resize() {
-  const w = canvas.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 2) * scale;
-  const cw = Math.max(64, Math.round(w * dpr)), ch = Math.round(cw * 0.625);
+  const w = canvas.parentElement.clientWidth;
+  const aspect = clamp(w / (window.innerHeight * 0.7), 0.75, 1.6);
+  canvas.style.aspectRatio = aspect.toFixed(3);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * scale;
+  const cw = Math.max(64, Math.round(w * dpr)), ch = Math.max(48, Math.round(cw / aspect));
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
 }
-new ResizeObserver(resize).observe(canvas);
+new ResizeObserver(resize).observe(canvas.parentElement);
+window.addEventListener("resize", resize);
 
 $("light").addEventListener("change", (e) => { rig = e.target.value; syncHash(); });
 $("tilt").addEventListener("input", (e) => { tilt = +e.target.value; });
@@ -99,7 +107,7 @@ $("gyro").addEventListener("click", async () => {
 });
 
 // --- pointer: drag stirs with a spoon, a plain tap drips oil ---
-let cam = S.makeCamera(tilt, 1.3, 1.6);
+let cam = S.makeCamera(tilt, 1, 1.6);
 let down = null;
 function pos(e) {
   const r = canvas.getBoundingClientRect();

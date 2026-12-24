@@ -1,7 +1,11 @@
 // Oil on broth: the physics half of soupsurface. Pure JS, no DOM, so it runs under node.
 //
-// Every droplet is a thin spherical-cap lens with a fixed edge slope, so its
-// volume goes as R^3. Volume is the conserved quantity: merging moves volume
+// Every droplet is a thin lens with a fixed edge slope, so its volume goes as R^3
+// (R = the radius of the circle with the same area). Its outline is R times a few
+// Fourier modes of the angle, so it can be an oval, a lobed plate or a crumpled
+// slab: old oil grows a skin ("hard") that keeps a shape instead of relaxing round,
+// presses against neighbours like crustal plates and only fuses after sustained
+// pressure. Volume is the conserved quantity: merging moves volume
 // from the smaller lens into the larger one over a few tenths of a second (the
 // renderer smooth-unions the two overlapping lenses, which is what forms the
 // neck) and splitting hands half to each child. Nothing but drip() ever adds oil.
@@ -23,6 +27,7 @@ export function rng(seed) {
 }
 
 const vol = (r) => r * r * r;
+const MODES = 4; // outline harmonics k = 2..5, stored as (cos, sin) pairs
 const radius = (v) => Math.cbrt(v);
 const ease = (s) => s * s * (3 - 2 * s);
 
@@ -67,7 +72,9 @@ export function createSim(seed, count) {
       const a = rand() * 6.2832, d = Math.sqrt(rand()) * (BOWL.r - r - 0.01);
       const x = BOWL.cx + Math.cos(a) * d, y = BOWL.cy + Math.sin(a) * d;
       if (sim.drops.every((o) => Math.hypot(o.x - x, o.y - y) > radius(o.V) + r + 0.004)) {
-        sim.drops.push(mk(x, y, vol(r)));
+        const d = mk(sim, x, y, vol(r));
+        roughen(sim, d, 0.3 * d.hard);
+        sim.drops.push(d);
         break;
       }
     }
@@ -76,8 +83,58 @@ export function createSim(seed, count) {
   return sim;
 }
 
-function mk(x, y, V) {
-  return { x, y, vx: 0, vy: 0, V, busy: false, cool: 0 };
+// A third of the oil stays fluid (hard = 0, fuses on touch); the rest has a skin of
+// varying stiffness, which decides how long a shape persists and how long two
+// plates must be pressed together before they merge.
+function mk(sim, x, y, V, hard) {
+  if (hard === undefined) { const q = sim.rand(); hard = q < 0.35 ? 0 : 0.2 + 0.7 * sim.rand(); }
+  return { x, y, vx: 0, vy: 0, V, busy: false, cool: 0, hard, w: 0, m: new Array(2 * MODES).fill(0), press: 0, with: null };
+}
+// area-preserving: the mean of rho^2 over the angle is 1 once divided by this
+function shapeNorm(m) {
+  let s = 0;
+  for (let i = 0; i < 2 * MODES; i++) s += m[i] * m[i];
+  return Math.sqrt(1 + 0.5 * s);
+}
+// distance from a lens centre to its outline in direction ang
+export function edge(d, ang) {
+  let rho = 1;
+  for (let i = 0; i < MODES; i++) { const k = i + 2; rho += d.m[2 * i] * Math.cos(k * ang) + d.m[2 * i + 1] * Math.sin(k * ang); }
+  return (radius(d.V) * rho) / shapeNorm(d.m);
+}
+// add amt * cos(k (theta - ang)) to the outline: positive grows a lobe at ang
+function bump(d, k, ang, amt) {
+  const i = k - 2;
+  d.m[2 * i] += amt * Math.cos(k * ang); d.m[2 * i + 1] += amt * Math.sin(k * ang);
+}
+// rho must stay well above zero: 0.6 total amplitude leaves the thinnest neck at 0.4 R
+function limitShape(d) {
+  let s = 0;
+  for (let i = 0; i < MODES; i++) s += Math.hypot(d.m[2 * i], d.m[2 * i + 1]);
+  if (s > 0.6) for (let i = 0; i < 2 * MODES; i++) d.m[i] *= 0.6 / s;
+}
+function spinShape(d, dt) {
+  d.w = Math.max(-3, Math.min(3, d.w)) * Math.exp(-0.8 * dt);
+  for (let i = 0; i < MODES; i++) {
+    const a = (i + 2) * d.w * dt, c = Math.cos(a), s = Math.sin(a), x = d.m[2 * i], y = d.m[2 * i + 1];
+    d.m[2 * i] = x * c - y * s; d.m[2 * i + 1] = x * s + y * c;
+  }
+}
+function roughen(sim, d, amp) {
+  for (let i = 0; i < MODES; i++) {
+    d.m[2 * i] += (sim.rand() - 0.5) * 2 * amp / (i + 1);
+    d.m[2 * i + 1] += (sim.rand() - 0.5) * 2 * amp / (i + 1);
+  }
+  limitShape(d);
+}
+// cutting a lens along a line with normal (nx, ny): each half is flat against the cut
+function splitShape(sim, a, b, nx, ny) {
+  const ang = Math.atan2(ny, nx), half = a.m.map((v) => v * 0.5);
+  for (const d of [a, b]) {
+    d.m = half.slice();
+    bump(d, 2, ang, -0.16);
+    roughen(sim, d, 0.04);
+  }
 }
 export const dropRadius = (d) => radius(d.V);
 export function totalVolume(sim) { let s = 0; for (const d of sim.drops) s += d.V; return s; }
@@ -85,7 +142,7 @@ export function totalVolume(sim) { let s = 0; for (const d of sim.drops) s += d.
 export function drip(sim, x, y, r = 0.012) {
   if (sim.drops.length >= CAP) return false;
   const V = vol(r);
-  sim.drops.push(mk(x, y, V));
+  sim.drops.push(mk(sim, x, y, V));
   sim.added += V;
   return true;
 }
@@ -106,9 +163,14 @@ export function stir(sim, x, y, sx, sy, dt) {
     const w = Math.exp(-(dx * dx + dy * dy) / (2 * 0.06 * 0.06));
     const k = Math.min(1, 14 * w * dt);
     d.vx += (sx * 0.5 - d.vx) * k; d.vy += (sy * 0.5 - d.vy) * k;
+    // the spoon stretches a plate along its path and spins it by the offset of the pull
+    bump(d, 2, Math.atan2(sy, sx), 0.1 * k * Math.min(speed, 2) * (1 - 0.5 * d.hard));
+    d.w -= k * 0.8 * (dx * sy - dy * sx) / 0.06;
+    limitShape(d);
     if (speed > 0.9 && w > 0.4 && r > 0.016 && sim.drops.length + born.length < CAP - 1) {
       const rc = radius(d.V / 2), nx = -sy / speed, ny = sx / speed, off = rc * 1.15;
-      born.push(mk(d.x - nx * off, d.y - ny * off, d.V / 2));
+      born.push(mk(sim, d.x - nx * off, d.y - ny * off, d.V / 2, d.hard));
+      splitShape(sim, d, born[born.length - 1], nx, ny);
       d.V /= 2; d.x += nx * off; d.y += ny * off;
       d.cool = born[born.length - 1].cool = 0.7;
       born[born.length - 1].vx = d.vx - nx * 0.05; born[born.length - 1].vy = d.vy - ny * 0.05;
@@ -117,6 +179,21 @@ export function stir(sim, x, y, sx, sy, dt) {
     }
   }
   for (const b of born) sim.drops.push(b);
+}
+
+function startMerge(sim, a, b) {
+  const [s, L] = a.V < b.V ? [a, b] : [b, a];
+  const Vt = s.V + L.V;
+  sim.merging.push({
+    s, L, t: 0, vs: s.V, vl: L.V,
+    sx: s.x, sy: s.y, lx: L.x, ly: L.y,
+    cx: (s.x * s.V + L.x * L.V) / Vt, cy: (s.y * s.V + L.y * L.V) / Vt,
+    vx: (s.vx * s.V + L.vx * L.V) / Vt, vy: (s.vy * s.V + L.vy * L.V) / Vt,
+    T: 0.3 + 7 * radius(s.V),
+    hard: (s.hard * s.V + L.hard * L.V) / Vt,
+  });
+  s.busy = L.busy = true;
+  s.with = L.with = null; s.press = L.press = 0;
 }
 
 const CELL = 0.12;
@@ -168,7 +245,8 @@ export function step(sim, dt, heat = 1) {
     if (d.busy || d.cool > 0 || d.V < 3e-5 || ds.length + born.length >= CAP - 1) continue;
     if (sim.rand() < 0.12 * heat * dt * (radius(d.V) / 0.03)) {
       const rc = radius(d.V / 2), a = sim.rand() * 6.2832, nx = Math.cos(a), ny = Math.sin(a), off = rc * 1.15;
-      const b = mk(d.x - nx * off, d.y - ny * off, d.V / 2);
+      const b = mk(sim, d.x - nx * off, d.y - ny * off, d.V / 2, d.hard);
+      splitShape(sim, d, b, nx, ny);
       d.V /= 2; d.x += nx * off; d.y += ny * off;
       d.cool = b.cool = 1.2;
       d.vx += nx * 0.03; d.vy += ny * 0.03; b.vx = d.vx - nx * 0.06; b.vy = d.vy - ny * 0.06;
@@ -179,9 +257,18 @@ export function step(sim, dt, heat = 1) {
   for (const d of ds) {
     if (d.busy) continue;
     d.x += d.vx * dt; d.y += d.vy * dt;
+    // the outline relaxes toward round at a rate set by the skin: fluid oil in a second
+    // or so, a hard plate over tens of seconds. Heat jostles the fluid ones.
+    const soft = 1 - d.hard, rate = 0.05 + 0.9 * soft * soft;
+    for (let i = 0; i < MODES; i++) {
+      const f = Math.exp(-rate * (1 + 0.3 * i) * dt);
+      d.m[2 * i] *= f; d.m[2 * i + 1] *= f;
+    }
+    if (soft > 0.05) roughen(sim, d, 0.12 * heat * Math.sqrt(dt) * soft * soft);
+    spinShape(d, dt);
     // the bowl wall: slide along it and lose most of the speed
-    const r = radius(d.V), lim = BOWL.r - r - 0.005;
     const rx = d.x - BOWL.cx, ry = d.y - BOWL.cy, rr = Math.hypot(rx, ry);
+    const lim = BOWL.r - edge(d, Math.atan2(ry, rx)) - 0.005;
     if (rr > lim) {
       const nx = rx / rr, ny = ry / rr;
       d.x = BOWL.cx + nx * lim; d.y = BOWL.cy + ny * lim;
@@ -189,32 +276,54 @@ export function step(sim, dt, heat = 1) {
       if (vn > 0) { d.vx -= vn * nx * 1.3; d.vy -= vn * ny * 1.3; }
     }
   }
-  // contact: edges touching starts a merge between a free pair
+  // contact. Fluid oil (hard < 0.12) fuses the moment two edges touch. A skinned pair
+  // behaves like plates: they shove each other apart, flatten against the contact,
+  // grind past one another (spinning), and only fuse after being pressed together for
+  // a time that grows with the harder one's skin.
   for (let i = 0; i < n; i++) {
     const a = ds[i];
     if (a.busy || a.cool > 0) continue;
     const cx = Math.floor(a.x / CELL) + 1, cy = Math.floor(a.y / CELL) + 1;
+    let touching = null;
     for (let ox = -1; ox <= 1 && !a.busy; ox++) for (let oy = -1; oy <= 1 && !a.busy; oy++) {
       const l = grid.get(key(cx + ox, cy + oy));
       if (!l) continue;
       for (const j of l) {
         const b = ds[j];
-        if (j <= i || b.busy || b.cool > 0) continue;
-        if (Math.hypot(b.x - a.x, b.y - a.y) < radius(a.V) + radius(b.V)) {
-          const [s, L] = a.V < b.V ? [a, b] : [b, a];
-          const Vt = s.V + L.V;
-          sim.merging.push({
-            s, L, t: 0, vs: s.V, vl: L.V,
-            sx: s.x, sy: s.y, lx: L.x, ly: L.y,
-            cx: (s.x * s.V + L.x * L.V) / Vt, cy: (s.y * s.V + L.y * L.V) / Vt,
-            vx: (s.vx * s.V + L.vx * L.V) / Vt, vy: (s.vy * s.V + L.vy * L.V) / Vt,
-            T: 0.3 + 7 * radius(s.V),
-          });
-          s.busy = L.busy = true;
-          break;
+        if (j <= i || b.busy || b.cool > 0 || b.V <= 0) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1e-6;
+        const ang = Math.atan2(dy, dx), ra = edge(a, ang), rb = edge(b, ang + Math.PI);
+        const ov = ra + rb - dist;
+        if (ov <= 0) continue;
+        const thr = Math.max(a.hard, b.hard);
+        if (thr < 0.12) { startMerge(sim, a, b); break; }
+        touching = b;
+        const nx = dx / dist, ny = dy / dist, ma = a.V, mb = b.V, mt = ma + mb;
+        // shove apart, the lighter plate yielding more
+        const push = Math.min(ov, 0.02) * 0.5;
+        a.x -= nx * push * mb / mt * 2; a.y -= ny * push * mb / mt * 2;
+        b.x += nx * push * ma / mt * 2; b.y += ny * push * ma / mt * 2;
+        const vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        const vt = -(b.vx - a.vx) * ny + (b.vy - a.vy) * nx;
+        if (vn < 0) {
+          const jn = (-1.1 * vn) / (1 / ma + 1 / mb);
+          a.vx -= nx * jn / ma; a.vy -= ny * jn / ma; b.vx += nx * jn / mb; b.vy += ny * jn / mb;
+          // an impact crumples: flatten at the contact, lobes elsewhere
+          const hit = Math.min(-vn * 4, 0.25);
+          bump(a, 2, ang, -hit * 0.5); bump(b, 2, ang + Math.PI, -hit * 0.5);
+          roughen(sim, a, hit * 0.3); roughen(sim, b, hit * 0.3);
         }
+        // pressing keeps flattening a plate, up to a limit
+        const sq = Math.min(ov / Math.min(ra, rb), 1) * dt * 1.2;
+        bump(a, 2, ang, -sq * 0.5); bump(b, 2, ang + Math.PI, -sq * 0.5);
+        a.w += 0.35 * vt / ra * dt * 8; b.w += 0.35 * vt / rb * dt * 8;
+        limitShape(a); limitShape(b);
+        if (a.with === b) a.press += dt * (0.5 + 4 * Math.min(ov / Math.min(ra, rb), 1));
+        else { a.with = b; a.press = 0; }
+        if (a.press > 2.5 * thr) { startMerge(sim, a, b); touching = null; break; }
       }
     }
+    if (!touching && !a.busy) { a.with = null; a.press = 0; }
   }
   for (const m of sim.merging) {
     m.t += dt;
@@ -225,6 +334,11 @@ export function step(sim, dt, heat = 1) {
     if (k >= 1) {
       m.s.V = 0; m.L.busy = false;
       m.L.vx = m.vx; m.L.vy = m.vy;
+      // the fused pool is stretched along the line the two came in on, and keeps the
+      // blended skin; fluid pools round up again, hard ones stay peanut-shaped
+      m.L.hard = m.hard;
+      bump(m.L, 2, Math.atan2(m.ly - m.sy, m.lx - m.sx), 0.7 * m.vs / (m.vs + m.vl));
+      limitShape(m.L);
       sim.merges++; m.done = true;
     }
   }
@@ -251,15 +365,23 @@ export const GRID = 40;
 export const SLOTS = 32;
 export const STRIDE = SLOTS + 1;
 
+// 16 floats per lens (4 vec4s): [x, y, R, bounding radius] [c2 s2 c3 s3] [c4 s4 c5 s5] [1/area norm]
+export const DROP_FLOATS = 16;
 export function packDrops(sim, dropBuf, cellBuf) {
   cellBuf.fill(0);
   const ds = sim.drops;
   const n = Math.min(ds.length, CAP);
   for (let i = 0; i < n; i++) {
-    const d = ds[i], r = radius(d.V);
-    dropBuf[i * 4] = d.x; dropBuf[i * 4 + 1] = d.y; dropBuf[i * 4 + 2] = r; dropBuf[i * 4 + 3] = 0;
-    const x0 = Math.max(0, Math.floor((d.x - r) * GRID)), x1 = Math.min(GRID - 1, Math.floor((d.x + r) * GRID));
-    const y0 = Math.max(0, Math.floor((d.y - r) * GRID)), y1 = Math.min(GRID - 1, Math.floor((d.y + r) * GRID));
+    const d = ds[i], r = radius(d.V), nm = shapeNorm(d.m);
+    let amp = 0;
+    for (let k = 0; k < MODES; k++) amp += Math.hypot(d.m[2 * k], d.m[2 * k + 1]);
+    const rmax = (r * (1 + amp)) / nm;
+    const o = i * DROP_FLOATS;
+    dropBuf[o] = d.x; dropBuf[o + 1] = d.y; dropBuf[o + 2] = r; dropBuf[o + 3] = rmax;
+    for (let k = 0; k < 2 * MODES; k++) dropBuf[o + 4 + k] = d.m[k];
+    dropBuf[o + 12] = 1 / nm;
+    const x0 = Math.max(0, Math.floor((d.x - rmax) * GRID)), x1 = Math.min(GRID - 1, Math.floor((d.x + rmax) * GRID));
+    const y0 = Math.max(0, Math.floor((d.y - rmax) * GRID)), y1 = Math.min(GRID - 1, Math.floor((d.y + rmax) * GRID));
     for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
       const base = (cy * GRID + cx) * STRIDE, c = cellBuf[base];
       if (c < SLOTS) { cellBuf[base + 1 + c] = i; cellBuf[base] = c + 1; }
@@ -269,13 +391,32 @@ export function packDrops(sim, dropBuf, cellBuf) {
 }
 
 // --- camera: orbit about the bowl centre, tilt measured from straight down ---
+// The bowl including its ceramic lip (the shader's table starts at 0.73). zoom 1 puts this
+// whole circle in frame, at any tilt and any canvas shape; zoom > 1 closes in from there.
+export const BOWL_FRAME_R = 0.74;
+const TAN_H = 0.3, FRAME_MARGIN = 0.95;
+// Smallest camera distance that keeps the circle inside FRAME_MARGIN of the frame. A rim
+// point at offset (x, y, 0) from the bowl centre sits at camera depth dist + y*s, with
+// screen position x / depth and (y*c) / depth, so each limit is solved for dist directly.
+export function fitDistance(tiltDeg, aspect) {
+  const phi = (Math.max(0, Math.min(82, tiltDeg)) * Math.PI) / 180;
+  const s = Math.sin(phi), c = Math.cos(phi);
+  let dist = 0.05;
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * 2 * Math.PI;
+    const x = BOWL_FRAME_R * Math.cos(a), y = BOWL_FRAME_R * Math.sin(a);
+    const lim = FRAME_MARGIN * TAN_H;
+    dist = Math.max(dist, Math.abs(x) / (lim * aspect) - y * s, Math.abs(y * c) / lim - y * s);
+  }
+  return dist;
+}
 export function makeCamera(tiltDeg, zoom, aspect) {
   const phi = (Math.max(0, Math.min(82, tiltDeg)) * Math.PI) / 180;
   const s = Math.sin(phi), c = Math.cos(phi);
   const fwd = [0, s, -c], right = [1, 0, 0], up = [0, c, s];
-  const dist = 1 / zoom;
+  const dist = fitDistance(tiltDeg, aspect) / zoom;
   const origin = [BOWL.cx - fwd[0] * dist, BOWL.cy - fwd[1] * dist, -fwd[2] * dist];
-  return { origin, fwd, right, up, tanH: 0.3, aspect };
+  return { origin, fwd, right, up, tanH: TAN_H, aspect };
 }
 // screen position (0..1, y down) to a point on the soup plane, or null above the horizon
 export function screenToPlane(cam, nx, ny) {

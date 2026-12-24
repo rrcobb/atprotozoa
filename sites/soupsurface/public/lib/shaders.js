@@ -321,18 +321,36 @@ fn field(p: vec2f, fw: f32) -> Field {
   var sH = vec3f(0.0);
   var cov = 0.0;
   for (var i = 0u; i < n; i++) {
-    let d = drops[cells[base + 1u + i]];
+    let id = cells[base + 1u + i] * 4u;
+    let d = drops[id];
     let q = p - d.xy;
+    let lq = length(q);
+    if (lq >= d.w) { continue; }
+    // outline: R times (1 + sum of harmonics 2..5 of the angle), area-normalised on the CPU.
+    // cos/sin of the multiple angles by recurrence, no trig per pixel.
+    let u = q / max(lq, 1e-6);
+    let m1 = drops[id + 1u];
+    let m2 = drops[id + 2u];
+    let c2 = 2.0 * u.x * u.x - 1.0;
+    let s2 = 2.0 * u.x * u.y;
+    let c3 = u.x * c2 - u.y * s2;
+    let s3 = u.y * c2 + u.x * s2;
+    let c4 = u.x * c3 - u.y * s3;
+    let s4 = u.y * c3 + u.x * s3;
+    let c5 = u.x * c4 - u.y * s4;
+    let s5 = u.y * c4 + u.x * s4;
+    let rho = (1.0 + m1.x * c2 + m1.y * s2 + m1.z * c3 + m1.w * s3 + m2.x * c4 + m2.y * s4 + m2.z * c5 + m2.w * s5) * drops[id + 3u].x;
     let R = d.z;
-    let r2 = dot(q, q) / (R * R);
+    let Re = R * max(rho, 0.2);
+    let r2 = lq * lq / (Re * Re);
     if (r2 >= 1.0) { continue; }
     let r = sqrt(r2);
     let t = theta * R * 0.5;
     // the edge slope is a hard kink; fade it over one pixel so the rim antialiases
-    let c = clamp((1.0 - r) * R / fw, 0.0, 1.0);
+    let c = clamp((1.0 - r) * Re / fw, 0.0, 1.0);
     let hi = t * (1.0 - r2);
-    let gi = -2.0 * t * q / (R * R) * c;
-    let Hi = -2.0 * t / (R * R) * c;
+    let gi = -2.0 * t * q / (Re * Re) * c;
+    let Hi = -2.0 * t / (Re * Re) * c;
     let e = exp(SOFT * hi);
     S += e - 1.0;
     sg += e * gi;
