@@ -66,6 +66,13 @@ function init() {
     if (en >= 0) sel.value = en;
   }
   loadVoices();
+  // the picker can hold thousands of voices; this skips opening it
+  $("randvoice").addEventListener("click", () => {
+    if (!voices.length) return;
+    const i = Math.floor(Math.random() * voices.length);
+    $("voice").value = i;
+    speak("claim");
+  });
   if (synth) synth.addEventListener("voiceschanged", loadVoices);
 
   // weighted by real count, so "claim" comes up like it does on the timeline
