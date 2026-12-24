@@ -1,4 +1,4 @@
-import { makeWorld, step, tap, N, POP, AIR, ESCAPE } from "./sim.js";
+import { makeWorld, step, tap, N, POP, AIR, E0 } from "./sim.js";
 
 const $ = (id) => document.getElementById(id);
 const cv = $("c"), ctx = cv.getContext("2d");
@@ -26,6 +26,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "Space" && !e.repeat) { e.preventDefault(); doTap(); }
 });
 $("again").addEventListener("click", reset);
+$("stop").addEventListener("click", () => { if (!ended) finish(); });
 
 function reset() {
   w = makeWorld((Math.random() * 1e9) | 0);
@@ -93,15 +94,45 @@ function hud() {
   $("sync").textContent = Math.round(w.r * 100) + "%";
   $("streak").textContent = w.streak;
   if (!ended) $("time").textContent = w.t.toFixed(1) + "s";
-  $("push").style.width = Math.min(100, Math.max(0, (w.x / ESCAPE) * 100)) + "%";
+  const el = w.el;
+  if (el) {
+    $("maxde").textContent = w.maxDe.toFixed(4);
+    $("de").textContent = Math.abs(el.e - E0).toFixed(4);
+    $("el-e").textContent = el.e.toFixed(4);
+    $("el-a").textContent = Number.isFinite(el.a) ? el.a.toFixed(4) + " AU" : "∞";
+    $("el-i").textContent = el.i.toFixed(2) + "°";
+    $("el-om").textContent = el.Om.toFixed(1) + "°";
+    $("el-w").textContent = el.om.toFixed(1) + "°";
+    $("el-q").textContent = el.peri.toFixed(3) + " AU";
+    $("el-p").textContent = Number.isFinite(el.period) ? el.period.toFixed(3) + " yr" : "∞";
+  }
+  $("push").style.width = Math.min(100, Math.max(0, (el ? el.e : E0) * 100)) + "%";
 }
 
 function finish() {
   ended = true;
   const t = w.escapedAt;
-  $("endTitle").textContent = "the planet is gone";
-  $("endText").textContent = `${(t).toFixed(1)} seconds of coordinated jumping, and the orbit gave up. nobody on the surface noticed until it was over.`;
-  const text = `I got all 8.1 billion people on Earth to jump in step and knocked it out of orbit in ${t.toFixed(1)}s. Obliquity: https://obliquity.bisks.net/`;
+  const pe = w.peakEl || w.el;
+  const rows = pe ? [
+    ["max Δe", w.maxDe.toFixed(4)],
+    ["e", pe.e.toFixed(4)],
+    ["a", Number.isFinite(pe.a) ? pe.a.toFixed(4) + " AU" : "unbound"],
+    ["i", pe.i.toFixed(2) + "°"],
+    ["Ω", pe.Om.toFixed(1) + "°"],
+    ["ω", pe.om.toFixed(1) + "°"],
+  ] : [];
+  $("endEls").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  let text;
+  if (t !== null) {
+    $("endTitle").textContent = "the planet is gone";
+    $("endText").textContent = `${t.toFixed(1)} seconds of coordinated jumping, and e hit 1. nobody on the surface noticed until it was over. elements at the peak:`;
+    text = `I got all 8.1 billion people on Earth to jump in step and knocked it out of orbit in ${t.toFixed(1)}s (max Δe ${w.maxDe.toFixed(3)}, i ${pe.i.toFixed(1)}°). Obliquity: https://obliquity.bisks.net/`;
+  } else {
+    $("time").textContent = w.t.toFixed(1) + "s";
+    $("endTitle").textContent = `max Δe ${w.maxDe.toFixed(4)}`;
+    $("endText").textContent = "still in orbit. the largest eccentricity error the crowd managed, with the elements at that moment:";
+    text = `8.1 billion people jumped and bent Earth's orbit by Δe = ${w.maxDe.toFixed(4)} (i ${pe.i.toFixed(1)}°). Obliquity: https://obliquity.bisks.net/`;
+  }
   $("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(text);
   $("end").hidden = false;
 }
