@@ -8,11 +8,13 @@ const out = process.argv[3] || new URL("./public/og.png", import.meta.url).pathn
 const [w, h] = out.endsWith("og.png") ? [1200, 630] : [800, 560];
 sim.setSize(w, h);
 const under = sim.renderUnder(20260105);
-const base = sim.renderWater(under, light, 8);
+const scene = sim.createScene();
+sim.setBowl(scene, under);
+sim.setView(scene, Number(process.argv[4] ?? 45), light, 8);
 const s = sim.createSim(20260105, 90);
 for (let i = 0; i < 240; i++) sim.step(s, 1 / 30, 1);
 const frame = new Uint8ClampedArray(w * h * 4);
-sim.renderDrops(s, frame, base, light, 8);
+sim.renderScene(s, scene, frame);
 
 const crcT = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = (b) => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0; };
