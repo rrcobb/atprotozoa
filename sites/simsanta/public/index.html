@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>simsanta — art secret santa for the simcluster</title>
+<meta name="description" content="Like the signup post to join. The organizer locks the list, and everyone finds out whose portrait they owe. A fair seeded draw, nobody gets themselves." />
+<meta property="og:title" content="simsanta — art secret santa" />
+<meta property="og:description" content="Like the signup post to join. Lock the list, then find out whose portrait you owe." />
+<meta property="og:url" content="https://simsanta.bisks.net/" />
+<meta name="twitter:card" content="summary" />
+<style>
+  :root { --bg:#fff; --ink:#111; --muted:#6b6b6b; --faint:#e4e4e4; --faintbg:#f6f6f6; --accent:#1a5fd0; --bad:#c0392b; --good:#1f8a4c;
+    --mono: ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--mono); font-size:15px; line-height:1.6; }
+  .wrap { max-width: 680px; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+  h1 { font-size:1.05rem; margin:0; font-weight:600; }
+  h2 { font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:2rem 0 .5rem; font-weight:500; }
+  .intro { color:var(--muted); font-size:.9rem; margin:.5rem 0 1.5rem; }
+  label { display:block; font-size:.78rem; color:var(--muted); margin:.9rem 0 .3rem; text-transform:uppercase; letter-spacing:.05em; }
+  input { width:100%; font:inherit; padding:.55rem .7rem; border:1px solid var(--ink); background:#fff; color:var(--ink); }
+  button, a.btn { font:inherit; padding:.55rem .9rem; border:1px solid var(--ink); background:var(--ink); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; margin:.6rem .4rem 0 0; }
+  button.alt, a.btn.alt { background:#fff; color:var(--ink); }
+  [hidden] { display:none !important; }
+  .msg { margin:.8rem 0; padding:.6rem .8rem; background:var(--faintbg); border:1px solid var(--faint); font-size:.9rem; }
+  .msg.err { border-color:var(--bad); color:var(--bad); }
+  .chips { display:flex; flex-wrap:wrap; gap:.4rem; }
+  .chip { display:flex; align-items:center; gap:.35rem; border:1px solid var(--faint); padding:.15rem .5rem .15rem .15rem; font-size:.8rem; }
+  .chip img { width:22px; height:22px; border-radius:50%; background:var(--faint); }
+  .reveal { border:2px solid var(--ink); padding:1.2rem; text-align:center; margin-top:1rem; }
+  .reveal img { width:84px; height:84px; border-radius:50%; background:var(--faint); }
+  .reveal .who { font-size:1.15rem; font-weight:600; margin:.4rem 0; }
+  footer { margin-top:3rem; font-size:.8rem; color:var(--muted); }
+  footer a { color:var(--muted); }
+  code { background:var(--faintbg); padding:0 .25rem; word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>sim<span id="secret" style="cursor:pointer">s</span>anta <span style="color:var(--muted);font-weight:400">/ art secret santa</span></h1>
+  <p class="intro">Everyone who joins is assigned one other person and makes art of them. Joining is a like on the signup post; the draw is a seeded shuffle anyone can re-run, with no server in the middle. Nobody draws themselves.</p>
+
+  <section id="start" hidden>
+    <h2>1 · start a round</h2>
+    <p class="intro">Post a signup (“like this to join the art secret santa”), then paste its link here.</p>
+    <a class="btn alt" id="compose" target="_blank" rel="noopener">compose the signup post</a>
+    <label for="postUrl">signup post link</label>
+    <input id="postUrl" placeholder="https://bsky.app/profile/you.bsky.social/post/3k…" autocomplete="off" />
+    <button id="open">open the round</button>
+    <div id="startMsg" class="msg err" hidden></div>
+  </section>
+
+  <section id="round" hidden>
+    <h2>the round</h2>
+    <div id="status" class="msg">loading…</div>
+    <p><a id="postLink" class="btn" target="_blank" rel="noopener">like the post to join</a>
+       <a id="shareLink" class="btn alt" target="_blank" rel="noopener">share this round</a></p>
+    <div id="chips" class="chips"></div>
+
+    <div id="lockBox" hidden>
+      <h2>organizer · lock the list</h2>
+      <p class="intro">Locking freezes who is in: only likes made before the lock count, so late likes can't shuffle anyone's assignment. Send everyone the locked link.</p>
+      <button id="lock">lock the list now</button>
+      <div id="lockOut" class="msg" hidden>locked link (share this one): <br /><code id="lockUrl"></code></div>
+    </div>
+
+    <div id="revealBox" hidden>
+      <h2>who do you owe?</h2>
+      <label for="me">your handle</label>
+      <input id="me" placeholder="you.bsky.social" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <button id="show">show my assignment</button>
+      <div id="meMsg" class="msg err" hidden></div>
+      <div id="result" class="reveal" hidden>
+        <div>you make art of</div>
+        <img id="rAvatar" alt="" />
+        <div class="who" id="rName"></div>
+        <div id="rHandle" style="color:var(--muted)"></div>
+        <a class="btn" id="rPost" target="_blank" rel="noopener">post your art when it's done</a>
+        <a class="btn alt" id="rProfile" target="_blank" rel="noopener">their profile</a>
+      </div>
+      <p class="intro" style="margin-top:1rem">Honor system: the ring is computed in the browser from the public list, so a determined person could peek at everyone's assignment. Please don't.</p>
+    </div>
+  </section>
+
+  <footer>
+    <a href="https://rateyourbuild.bisks.net/site/simsanta">rate this on rateyourbuild →</a> ·
+    <a href="https://bisks.net/">bisks.net</a>
+  </footer>
+</div>
+<script src="lib/handle-typeahead.js"></script>
+<script type="module">
+import { likerRecords } from "./lib/rounds.js";
+import { draw, parsePostRef, cleanHandle } from "./lib/draw.js";
+
+const APPVIEW = "https://public.api.bsky.app/xrpc";
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const post = params.get("post");              // at:// URI of the signup post
+const lock = Number(params.get("lock")) || 0; // ms epoch; 0 = still open
+
+window.attachHandleTypeahead?.($("me"));
+$("secret").onclick = () => { $("me").value = "@cee.wtf"; $("me").dispatchEvent(new Event("input", { bubbles: true })); $("me").focus(); };
+
+const err = (el, t) => { el.textContent = t; el.hidden = false; };
+
+async function resolveDid(actor) {
+  if (actor.startsWith("did:")) return actor;
+  const r = await fetch(`${APPVIEW}/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(actor)}`);
+  if (!r.ok) throw new Error(`couldn't find @${actor}`);
+  return (await r.json()).did;
+}
+
+async function profiles(dids) {
+  const out = new Map();
+  for (let i = 0; i < dids.length; i += 25) { // getProfiles takes at most 25 actors per call
+    const u = new URL(`${APPVIEW}/app.bsky.actor.getProfiles`);
+    dids.slice(i, i + 25).forEach((d) => u.searchParams.append("actors", d));
+    const r = await fetch(u);
+    if (!r.ok) continue;
+    for (const p of (await r.json()).profiles || []) out.set(p.did, p);
+  }
+  return out;
+}
+
+const shareUrl = (lockMs) => `${location.origin}/?post=${encodeURIComponent(post)}${lockMs ? `&lock=${lockMs}` : ""}`;
+const intent = (text) => `https://bsky.app/intent/compose?text=${encodeURIComponent(text)}`;
+
+if (!post) {
+  $("start").hidden = false;
+  $("compose").href = intent("Simcluster art secret santa! Like this post to join. Everyone gets assigned one other person and makes art of them. Draw's at https://simsanta.bisks.net/");
+  $("open").onclick = async () => {
+    $("startMsg").hidden = true;
+    const ref = parsePostRef($("postUrl").value);
+    if (!ref) return err($("startMsg"), "paste a bsky.app post link or an at:// post URI");
+    try {
+      const did = await resolveDid(cleanHandle(ref.actor));
+      location.href = `/?post=${encodeURIComponent(`at://${did}/app.bsky.feed.post/${ref.rkey}`)}`;
+    } catch (e) { err($("startMsg"), e.message); }
+  };
+} else {
+  $("round").hidden = false;
+  const [, did, , rkey] = post.match(/^at:\/\/([^/]+)\/([^/]+)\/(.+)$/) || [];
+  if (!did) { $("status").textContent = "that round link is malformed"; $("status").classList.add("err"); }
+  else run(did, rkey);
+}
+
+async function run(authorDid, rkey) {
+  $("postLink").href = `https://bsky.app/profile/${authorDid}/post/${rkey}`;
+  $("shareLink").href = intent(`${lock ? "The art secret santa list is locked — find out whose portrait you owe:" : "Join the art secret santa — like the post, then check here for your assignment:"} ${shareUrl(lock)}`);
+  let dids;
+  try {
+    const recs = await likerRecords(post, lock);
+    dids = [...new Set(recs.map((r) => r.did))].sort();
+  } catch (e) { $("status").textContent = "couldn't read the likes: " + e.message; $("status").classList.add("err"); return; }
+
+  const profs = await profiles(dids);
+  $("chips").innerHTML = "";
+  for (const d of dids) {
+    const p = profs.get(d);
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    const img = document.createElement("img");
+    if (p?.avatar) img.src = p.avatar;
+    chip.append(img, document.createTextNode(p ? "@" + p.handle : d));
+    $("chips").append(chip);
+  }
+  $("status").textContent = `${dids.length} ${dids.length === 1 ? "person" : "people"} in` +
+    (lock ? ` · locked ${new Date(lock).toLocaleString()}` : " · still open, the list can change until it's locked");
+
+  if (!lock) {
+    $("lockBox").hidden = false;
+    $("lock").onclick = () => {
+      const ms = Date.now();
+      $("lockUrl").textContent = shareUrl(ms);
+      $("lockOut").hidden = false;
+    };
+  } else {
+    $("revealBox").hidden = false;
+  }
+
+  const ring = draw(dids, `simsanta|${post}|${lock}`);
+  $("show").onclick = async () => {
+    $("meMsg").hidden = true; $("result").hidden = true;
+    const h = cleanHandle($("me").value);
+    if (!h) return err($("meMsg"), "type your handle");
+    let me;
+    try { me = await resolveDid(h); } catch (e) { return err($("meMsg"), e.message); }
+    if (dids.length < 2) return err($("meMsg"), "need at least two people in the round");
+    const target = ring.get(me);
+    if (!target) return err($("meMsg"), "you're not on the locked list — you needed to like the post before it locked");
+    const p = (await profiles([target])).get(target);
+    $("rAvatar").src = p?.avatar || "";
+    $("rName").textContent = p?.displayName || p?.handle || target;
+    $("rHandle").textContent = p ? "@" + p.handle : target;
+    $("rProfile").href = `https://bsky.app/profile/${p?.handle || target}`;
+    $("rPost").href = intent(`my art secret santa portrait of ${p ? "@" + p.handle : "…"} #simsanta`);
+    $("result").hidden = false;
+  };
+}
+</script>
+</body>
+</html>
