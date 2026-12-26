@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>edensitcom — a sitcom about the tree of knowledge</title>
+<meta name="description" content="Eden, before the fruit: nobody has theory of mind. Take a bite and the sitcom begins. Every bite nests the misunderstandings one level deeper." />
+<meta property="og:title" content="edensitcom" />
+<meta property="og:description" content="Before the fruit: no theory of mind. After: hijinks, a laugh track, and a snake who knows that you know." />
+<meta property="og:url" content="https://edensitcom.bisks.net/" />
+<meta name="twitter:card" content="summary" />
+<style>
+  :root { --ink:#fdf3d8; --bg:#1b0f2e; --a:#ffb13b; --b:#ff4f9a; --c:#5ee0b0; --dim:#b9a7d8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family: Georgia, "Times New Roman", serif; line-height:1.5; min-height:100vh;
+    background-image: radial-gradient(circle at 20% 10%, #3a1b5e 0, transparent 50%), radial-gradient(circle at 80% 90%, #5e1b3f 0, transparent 50%); }
+  body.after { animation: hue 40s linear infinite; }
+  @keyframes hue { to { filter: hue-rotate(360deg); } }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 2rem 1.1rem 4rem; }
+  h1 { font-size: 2rem; margin: 0; letter-spacing: .02em; }
+  .tag { color: var(--dim); font-style: italic; margin: .2rem 0 1.2rem; }
+  .card { border: 2px solid var(--a); border-radius: 10px; padding: 1rem 1.1rem; background: #0006; }
+  .title { font-size: 1.25rem; color: var(--a); margin: 0 0 .1rem; }
+  .ep { color: var(--dim); font-size: .85rem; margin-bottom: .8rem; }
+  .line { margin: .55rem 0; animation: pop .35s ease both; }
+  .who { font-weight: bold; color: var(--b); text-transform: uppercase; font-size: .8rem; letter-spacing: .08em; }
+  .dir { color: var(--c); font-style: italic; margin: .6rem 0; }
+  .laugh { color: var(--dim); font-size: .8rem; text-align: right; margin: -.2rem 0 .3rem; }
+  .meter { margin: 1rem 0 .3rem; font-size: .85rem; color: var(--dim); }
+  .nest { font-size: .8rem; color: var(--c); word-break: break-word; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+  .row { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
+  button, a.btn { font: inherit; background: var(--a); color: #2a1200; border: 0; border-radius: 8px; padding: .55rem .9rem; cursor: pointer; text-decoration: none; font-weight: bold; }
+  button.bite { background: var(--b); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  footer { margin-top: 2rem; font-size: .8rem; color: var(--dim); }
+  footer a { color: var(--dim); }
+  .tree { font-size: 3rem; text-align: center; margin: .3rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>edensitcom</h1>
+  <p class="tag">filmed before a live audience (of one snake)</p>
+  <div class="tree" id="tree">🌳</div>
+  <div class="card">
+    <div class="title" id="title"></div>
+    <div class="ep" id="ep"></div>
+    <div id="script"></div>
+    <div class="meter" id="meter"></div>
+    <div class="nest" id="nest"></div>
+  </div>
+  <div class="row">
+    <button id="next">next scene ▶</button>
+    <button id="bite" class="bite">🍎 take a bite</button>
+    <button id="reroll">new episode</button>
+    <a id="share" class="btn" target="_blank" rel="noopener">post it</a>
+  </div>
+  <footer>
+    <a href="https://rateyourbuild.bisks.net/site/edensitcom">rate this on rateyourbuild →</a>
+    · after @heartpunk.com's eden
+  </footer>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const NAMES = ["Adam", "Eve", "The Serpent", "A Fig Leaf"];
+  let bites = 0, seed = Math.floor(Math.random() * 1e9), scenes = 0;
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("s")) seed = parseInt(params.get("s"), 10) || seed;
+  if (params.get("b")) bites = Math.max(0, parseInt(params.get("b"), 10) || 0);
+
+  function rng(s) { return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  let R = rng(seed);
+  const pick = a => a[Math.floor(R() * a.length)];
+
+  const BEFORE = [
+    ["Adam", "I am hungry. You are also hungry. I know this because I am you, probably."],
+    ["Eve", "I have just thought a secret. Here it is: I have a secret. Now it is not one."],
+    ["The Serpent", "I will now lie to you. (I cannot. The lie is the truth. Hi.)"],
+    ["Adam", "I am holding a rock. Eve, you are not holding a rock. Do you see my rock? Of course you do, it is in your head."],
+    ["Eve", "Adam, I am going to hide behind this bush. Behold: I have hidden. You are looking at me. Excellent hiding."],
+    ["A Fig Leaf", "Nobody has asked me to do anything yet. I am so ready."],
+    ["Adam", "You said 'it is cold.' I said 'okay.' We did not do anything about it. This is how all conversation works."],
+    ["Eve", "I have surprised you with a gift. It is the thing you were already holding."],
+    ["The Serpent", "Please do not eat from the tree. (This is reverse psychology. I do not know what that is yet. It is a sound I am making.)"],
+    ["Adam", "Eve is sad. I know because it says so on her face and also in the whole garden at once."]
+  ];
+  const AFTER = [
+    ["Adam", "Wait. Does Eve know that I know the fruit is missing? Or does she want me to know that she knows?"],
+    ["Eve", "I am going to tell Adam I was NOT near the tree, which I know he'll know is false, so he'll think I'm hiding something else. Perfect."],
+    ["The Serpent", "Everyone believes I am lying. So I will tell the truth, and let them think I'm lying about that."],
+    ["A Fig Leaf", "Why is everyone suddenly looking at me and then looking away? What did they all just think?"],
+    ["Adam", "Eve gave me a compliment. What does she want? Does she think I'll think that? She knew I'd think that."],
+    ["Eve", "I laughed at his joke so he'd feel good. Now he knows I laughed to make him feel good. Worse than not laughing."],
+    ["Adam", "I'll pretend I haven't noticed the apple core in her hand so she thinks I haven't noticed so she's off guard."],
+    ["The Serpent", "Oh, I am DELIGHTED. Do you see what I did? No, no, you do not see. You see me seeing you. It's worse."],
+    ["Eve", "Adam, we need to talk. And by 'talk' I mean a four-act play where you guess what I meant."],
+    ["Adam", "I'm not mad. (I am mad. She knows I'm mad. I know she knows. We are both having a lovely evening.)"],
+    ["A Fig Leaf", "Oh no. Oh no, they've made me a DRESS CODE."]
+  ];
+  const DIRS_B = ["[a lion lies down with a lamb; neither has noticed]", "[a cloud wanders in, thinks nothing, wanders out]", "[the tree hums quietly, like a refrigerator]"];
+  const DIRS_A = ["[a door appears. nobody walks through it. everyone watches it.]", "[Adam gestures at the sky meaningfully. no one gets it. it was a metaphor]", "[the camera zooms on the tree, which looks away]", "[God, off-screen: 'ADAM. WHERE ARE YOU.' Adam, whispering: 'what if I just don't answer']", "[the laugh track begins at a bad moment and stops, embarrassed]"];
+  const LAUGH = ["(laughter)", "(big laugh)", "(awww)", "(one confused laugh)", "(audience gasps, then laughs)", "(applause for no reason)"];
+  const T1 = ["Everybody Loves Eve", "Two and a Half Serpents", "Friends (Of Good And Evil)", "Seinfeld, But Pre-Fall", "How I Met Your Mother Nature", "Cheers (To Original Sin)", "The Office (of the Garden)", "Frasier, Crane, and Tree"];
+  const T2 = ["The One With The Apple", "The One Where Adam Gets It", "The One With The Mixed Signals", "The One Where Nobody Knows What Anybody Knows", "The One With The Fig Leaf Situation", "The One Where Eve Pretends Not To Know"];
+
+  function nestChain(depth) {
+    if (depth <= 0) return "";
+    const order = ["Adam", "Eve", "the Serpent", "the Fig Leaf"];
+    let s = "";
+    for (let i = 0; i < depth; i++) s += order[i % 4] + " knows that ";
+    return s + "there is a tree.";
+  }
+
+  function render() {
+    document.body.classList.toggle("after", bites > 0);
+    $("tree").textContent = bites === 0 ? "🌳" : bites < 3 ? "🌳🍎" : "🌳🍎👁️".repeat(Math.min(bites - 1, 6));
+    const R2 = rng(seed + 7);
+    $("title").textContent = T1[Math.floor(R2() * T1.length)];
+    $("ep").textContent = "S" + (1 + (seed % 9)) + " E" + (1 + (seed % 23)) + " — " + T2[Math.floor(R2() * T2.length)];
+    $("meter").textContent = bites === 0
+      ? "theory of mind: none. everybody just knows everything, slightly."
+      : "bites taken: " + bites + " · nesting depth: " + bites;
+    $("nest").textContent = nestChain(bites);
+    $("share").href = "https://bsky.app/intent/compose?text=" + encodeURIComponent(
+      "bite #" + bites + " in my eden sitcom: " + nestChain(Math.min(bites, 6)).slice(0, 140) + "\nhttps://edensitcom.bisks.net/?s=" + seed + "&b=" + bites);
+  }
+
+  function addScene() {
+    scenes++;
+    const box = $("script");
+    const pool = bites === 0 ? BEFORE : AFTER;
+    const n = 2 + Math.floor(R() * 2);
+    const frag = document.createElement("div");
+    for (let i = 0; i < n; i++) {
+      const [who, txt] = pick(pool);
+      let line = txt;
+      if (bites > 1) line = txt + " " + nestChain(Math.min(bites, 8)).replace(/ there is a tree\.$/, " this.").slice(0, 120);
+      const d = document.createElement("div");
+      d.className = "line";
+      const w = document.createElement("div");
+      w.className = "who"; w.textContent = who + ":";
+      const t = document.createElement("div");
+      t.textContent = line;
+      d.append(w, t);
+      frag.append(d);
+      if (bites > 0 && R() < 0.6) { const l = document.createElement("div"); l.className = "laugh"; l.textContent = pick(LAUGH); frag.append(l); }
+    }
+    const dir = document.createElement("div");
+    dir.className = "dir";
+    dir.textContent = pick(bites === 0 ? DIRS_B : DIRS_A);
+    frag.append(dir);
+    box.append(frag);
+    box.lastElementChild.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  function reset(newSeed) {
+    if (newSeed) seed = Math.floor(Math.random() * 1e9);
+    R = rng(seed + bites * 31);
+    $("script").textContent = "";
+    render();
+    addScene();
+  }
+
+  $("next").addEventListener("click", () => { addScene(); });
+  $("bite").addEventListener("click", () => {
+    bites++;
+    R = rng(seed + bites * 31);
+    const d = document.createElement("div");
+    d.className = "dir";
+    d.textContent = bites === 1 ? "[Eve bites. a long pause. the audience, for the first time, understands that Eve is thinking about Adam thinking.]" : "[bite " + bites + ". the sitcom reaches one more level inside itself.]";
+    $("script").append(d);
+    render();
+    addScene();
+  });
+  $("reroll").addEventListener("click", () => { bites = 0; reset(true); });
+
+  reset(false);
+})();
+</script>
+</body>
+</html>
