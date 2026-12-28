@@ -52,25 +52,49 @@ async function pooled(items, limit, fn) {
   }));
 }
 
-async function scan(did) {
+// The AppView only folds in labels from labelers it already tracks, so a scan that
+// relied on it alone came back empty for accounts labeled by third parties. Each
+// labeler's own queryLabels endpoint is asked directly as well, and the two are merged.
+const DIRECT_CONCURRENCY = 24; // sockets we're willing to hold open at once across ~800 labeler hosts
+const DIRECT_TIMEOUT = 8000; // ms; plenty of labeler hosts are dead and must not stall the scan
+
+async function direct(l, did) {
+  const host = String(l.endpoint).replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), DIRECT_TIMEOUT);
+  try {
+    const u = `https://${host}/xrpc/com.atproto.label.queryLabels?uriPatterns=${encodeURIComponent(did)}&uriPatterns=${encodeURIComponent(`at://${did}/app.bsky.actor.profile/*`)}&sources=${encodeURIComponent(l.did)}&limit=250`;
+    const r = await fetch(u, { signal: ctl.signal });
+    if (!r.ok) return null;
+    return (await r.json()).labels || [];
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+async function scan(did, onProgress) {
   if (!labellers.length) labellers = (await jget(LABELLERS_URL)).labellers || [];
-  const found = new Map();
-  const add = (labels) => {
-    for (const l of labels || []) {
-      if (l.neg) continue;
-      if (l.exp && Date.parse(l.exp) < Date.now()) continue;
-      if (l.uri !== did && !l.uri.startsWith(`at://${did}/app.bsky.actor.profile/`)) continue;
-      found.set(`${l.src}|${l.val}`, l);
-    }
-  };
+  const all = [];
   const url = `${PUB}/app.bsky.actor.getProfile?actor=${encodeURIComponent(did)}`;
   let ok = 0;
-  const run = async (headers) => { try { add((await jget(url, headers)).labels); ok++; } catch {} };
+  const run = async (headers) => { try { all.push(...((await jget(url, headers)).labels || [])); ok++; } catch {} };
   const batches = [];
   for (let i = 0; i < labellers.length; i += LABEL_BATCH) batches.push(labellers.slice(i, i + LABEL_BATCH));
-  await run(undefined);
-  await pooled(batches, CONCURRENCY, (b) => run({ "atproto-accept-labelers": b.map((l) => l.did).join(",") }));
-  if (!ok) throw new Error("the AppView didn't answer");
+  const withEndpoint = labellers.filter((l) => l.endpoint);
+  let done = 0;
+  const tick = () => onProgress && onProgress(++done, batches.length + withEndpoint.length + 1);
+  await Promise.all([
+    (async () => { await run(undefined); tick(); await pooled(batches, CONCURRENCY, async (b) => { await run({ "atproto-accept-labelers": b.map((l) => l.did).join(",") }); tick(); }); })(),
+    pooled(withEndpoint, DIRECT_CONCURRENCY, async (l) => { const ls = await direct(l, did); if (ls) { ok++; all.push(...ls); } tick(); }),
+  ]);
+  if (!ok) throw new Error("no labeler answered");
+  // newest label per source+value wins; a negation retracts it
+  all.sort((x, y) => String(x.cts).localeCompare(String(y.cts)));
+  const found = new Map();
+  for (const l of all) {
+    if (l.uri !== did && !l.uri.startsWith(`at://${did}/app.bsky.actor.profile/`)) continue;
+    const key = `${l.src}|${l.val}`;
+    if (l.neg || (l.exp && Date.parse(l.exp) < Date.now())) found.delete(key);
+    else found.set(key, l);
+  }
   return [...found.values()];
 }
 
@@ -109,7 +133,7 @@ async function go(raw) {
   try {
     const p = await jget(`${PUB}/app.bsky.actor.getProfile?actor=${encodeURIComponent(a)}`);
     setStatus("asking every public labeler…");
-    const labels = await scan(p.did);
+    const labels = await scan(p.did, (d, n) => setStatus(`asking every public labeler… ${d}/${n}`));
     setStatus("");
     render(p.handle, labels);
   } catch (e) {
