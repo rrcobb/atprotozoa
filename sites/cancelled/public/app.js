@@ -58,12 +58,14 @@ async function pooled(items, limit, fn) {
 const DIRECT_CONCURRENCY = 24; // sockets we're willing to hold open at once across ~800 labeler hosts
 const DIRECT_TIMEOUT = 8000; // ms; plenty of labeler hosts are dead and must not stall the scan
 
+// Exact uriPatterns only: labeler servers now reject wildcard queries outright ("Support for
+// wildcard label queries is temporarily disabled"), which silently dropped every direct answer.
 async function direct(l, did) {
   const host = String(l.endpoint).replace(/^https?:\/\//, "").replace(/\/$/, "");
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), DIRECT_TIMEOUT);
   try {
-    const u = `https://${host}/xrpc/com.atproto.label.queryLabels?uriPatterns=${encodeURIComponent(did)}&uriPatterns=${encodeURIComponent(`at://${did}/app.bsky.actor.profile/*`)}&sources=${encodeURIComponent(l.did)}&limit=250`;
+    const u = `https://${host}/xrpc/com.atproto.label.queryLabels?uriPatterns=${encodeURIComponent(did)}&uriPatterns=${encodeURIComponent(`at://${did}/app.bsky.actor.profile/self`)}&sources=${encodeURIComponent(l.did)}&limit=250`;
     const r = await fetch(u, { signal: ctl.signal });
     if (!r.ok) return null;
     return (await r.json()).labels || [];
