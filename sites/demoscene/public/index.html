@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>demoscene — the ai demoscene is in the room</title>
+<meta name="description" content="A raymarched laser-show intro: cube ∪ sphere on a mirror floor, rgb lasers, sine scroller, chiptune. Drag to orbit.">
+<meta property="og:title" content="the ai demoscene is in the room">
+<meta property="og:description" content="Raymarched lasers splitting a cube-sphere on a mirror floor. Sine scroller included.">
+<meta property="og:image" content="https://demoscene.bisks.net/og.png">
+<meta property="og:url" content="https://demoscene.bisks.net/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://demoscene.bisks.net/og.png">
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#fff;font-family:ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+  canvas:active{cursor:grabbing}
+  #title{position:fixed;top:14px;left:0;right:0;text-align:center;font-size:clamp(18px,4vw,34px);letter-spacing:.35em;text-shadow:0 0 12px #0ff,0 0 28px #f0f;pointer-events:none}
+  #scroll{position:fixed;left:0;right:0;bottom:44px;height:60px;pointer-events:none;overflow:hidden}
+  #scroll span{position:absolute;top:0;font-size:34px;font-weight:700;white-space:pre;text-shadow:0 0 8px currentColor}
+  #bar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;font-size:13px;background:linear-gradient(transparent,rgba(0,0,0,.75))}
+  #bar a,#bar button{color:#9ff;background:none;border:1px solid #9ff5;border-radius:4px;padding:3px 9px;font:inherit;text-decoration:none;cursor:pointer}
+  #bar a.plain{border:0;padding:0;opacity:.7}
+  #bar button:hover,#bar a:hover{background:#9ff2}
+  #nogl{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:30px}
+  #nogl[hidden]{display:none}
+  #nogl.show{display:flex}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="title">AI&nbsp;DEMOSCENE</div>
+<div id="scroll"></div>
+<div id="nogl"><p>this intro needs WebGL, and your browser says no.<br>the lasers are sad.</p></div>
+<div id="bar">
+  <button id="music" type="button">♪ music: off</button>
+  <button id="pause" type="button">❚❚ pause</button>
+  <span style="opacity:.6">drag to orbit</span>
+  <a id="share" target="_blank" rel="noopener" href="#">share on bluesky</a>
+  <a class="plain" href="https://rateyourbuild.bisks.net/site/demoscene">rate this on rateyourbuild →</a>
+</div>
+<script>
+(function(){
+  var canvas=document.getElementById('c');
+  var gl=canvas.getContext('webgl',{antialias:false});
+  if(!gl){document.getElementById('nogl').classList.add('show');return}
+
+  var VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  var FS=[
+  'precision highp float;',
+  'uniform vec2 R;uniform float T;uniform vec2 M;',
+  'float sdBox(vec3 p,vec3 b){vec3 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);}',
+  // cube fused with a sphere (smooth union), spinning slowly
+  'mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}',
+  'float map(vec3 p){p.xz*=rot(T*.3);p.xy*=rot(T*.2);',
+  ' float b=sdBox(p,vec3(.62))-.03;float s=length(p-vec3(.35*sin(T*.7),.0,.0))-.72;',
+  ' float k=.25;float h=clamp(.5+.5*(s-b)/k,0.,1.);return mix(s,b,h)-k*h*(1.-h);}',
+  'vec3 nrm(vec3 p){vec2 e=vec2(.002,0);return normalize(vec3(map(p+e.xyy)-map(p-e.xyy),map(p+e.yxy)-map(p-e.yxy),map(p+e.yyx)-map(p-e.yyx)));}',
+  'vec3 pal(float t){return .5+.5*cos(6.2831*(t+vec3(0.,.33,.67)));}',
+  'const int NB=6;',
+  // beam i: emitter on a ring, aimed at a point orbiting the object
+  'void beam(int i,out vec3 P,out vec3 D,out vec3 C){float f=float(i);float a=f*1.0472+T*.25;',
+  ' P=vec3(cos(a)*4.2,.2+1.1*sin(T*.5+f*2.),sin(a)*4.2);',
+  ' vec3 tgt=vec3(.5*sin(T*.9+f),.3*cos(T*1.3+f*1.7),.5*cos(T*.8+f*.6));D=normalize(tgt-P);C=pal(f/6.+T*.05);}',
+  'vec3 glow(vec3 ro,vec3 rd,float tmax){vec3 acc=vec3(0);',
+  ' for(int i=0;i<NB;i++){vec3 P,D,C;beam(i,P,D,C);vec3 n=cross(rd,D);float nn=dot(n,n);if(nn<1e-6)continue;',
+  '  vec3 w=P-ro;float t=dot(cross(w,D),n)/nn;float s=dot(cross(w,rd),n)/nn;',
+  '  if(t<0.||t>tmax||s<0.)continue;float d=abs(dot(w,n))/sqrt(nn);',
+  '  acc+=C*(.012/(d*d+.0006)+.0015/(d+.02))*exp(-s*.08);}return acc;}',
+  'vec3 shade(vec3 ro,vec3 rd,bool refl){float t=0.;bool hit=false;',
+  ' for(int i=0;i<90;i++){float d=map(ro+rd*t);if(d<.0015){hit=true;break;}t+=d;if(t>14.)break;}',
+  ' float tf=1e9;if(rd.y<-1e-3){tf=(-1.25-ro.y)/rd.y;}',
+  ' vec3 col=vec3(.01,.008,.02);float tm=14.;vec3 p;',
+  ' if(hit&&t<tf){p=ro+rd*t;vec3 n=nrm(p);tm=t;vec3 lit=vec3(0);',
+  '  for(int i=0;i<NB;i++){vec3 P,D,C;beam(i,P,D,C);vec3 L=normalize(P-p);lit+=C*(max(dot(n,L),0.)*.35+pow(max(dot(reflect(-L,n),-rd),0.),24.));}',
+  '  float fr=pow(1.-max(dot(n,-rd),0.),3.);col=vec3(.04)+lit*.5+pal(fr+length(p)*.4+T*.1)*fr*.8;}',
+  ' else if(tf<1e8){p=ro+rd*tf;tm=tf;vec2 g=abs(fract(p.xz*.5)-.5);float grid=smoothstep(.02,.0,min(g.x,g.y))*exp(-length(p.xz)*.12);',
+  '  col=vec3(.015,.012,.03)+grid*vec3(.2,.5,.8);',
+  '  if(!refl){vec3 rr=reflect(rd,vec3(0,1,0));col+=.6*shade(p+vec3(0,.01,0),rr,true);}}',
+  ' return col+glow(ro,rd,tm);}',
+  'void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;',
+  ' float yaw=M.x+T*.12,pit=clamp(.28+M.y,-.1,1.1);float r=5.6;',
+  ' vec3 ro=vec3(sin(yaw)*cos(pit),sin(pit)+.15,cos(yaw)*cos(pit))*r;',
+  ' vec3 f=normalize(vec3(0,.1,0)-ro),rt=normalize(cross(vec3(0,1,0),f)),up=cross(f,rt);',
+  ' vec3 rd=normalize(f*1.5+rt*uv.x+up*uv.y);',
+  ' vec3 c=shade(ro,rd,false);',
+  ' c=1.-exp(-c*1.2);c=pow(c,vec3(.85));c*=1.-.6*dot(uv,uv)*.8;',
+  ' gl_FragColor=vec4(c,1);}'
+  ].join('\n');
+
+  function sh(type,src){var s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){console.error(gl.getShaderInfoLog(s));return null}return s}
+  var prog=gl.createProgram();var vs=sh(gl.VERTEX_SHADER,VS),fs=sh(gl.FRAGMENT_SHADER,FS);
+  if(!vs||!fs){document.getElementById('nogl').classList.add('show');return}
+  gl.attachShader(prog,vs);gl.attachShader(prog,fs);gl.linkProgram(prog);gl.useProgram(prog);
+  var buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  var loc=gl.getAttribLocation(prog,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  var uR=gl.getUniformLocation(prog,'R'),uT=gl.getUniformLocation(prog,'T'),uM=gl.getUniformLocation(prog,'M');
+
+  // render scale: the shader is heavy, so draw at reduced resolution on big screens
+  var scale=Math.min(1,900/Math.max(innerWidth,innerHeight))*Math.min(devicePixelRatio||1,1.5);
+  scale=Math.max(scale,.5);
+  function resize(){canvas.width=Math.floor(innerWidth*scale);canvas.height=Math.floor(innerHeight*scale);gl.viewport(0,0,canvas.width,canvas.height)}
+  addEventListener('resize',resize);resize();
+
+  var mx=0,my=0,drag=null;
+  canvas.addEventListener('pointerdown',function(e){drag={x:e.clientX,y:e.clientY,mx:mx,my:my};canvas.setPointerCapture(e.pointerId)});
+  canvas.addEventListener('pointermove',function(e){if(!drag)return;mx=drag.mx-(e.clientX-drag.x)/200;my=drag.my+(e.clientY-drag.y)/300});
+  function up(){drag=null}
+  canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+
+  // sine scroller
+  var TEXT='   GREETINGS TO THE ROOM ... THIS INTRO WAS WRITTEN BY AN AI, 100% PROMPTED, ZERO FLOPPIES ... CUBE UNION SPHERE, MIRROR FLOOR, SIX LASERS ... NO LIBRARIES WERE HARMED ... SHOUTS TO @SHIMMERMATHLABS.COM, THE BLITTER, AND EVERY 4K INTRO THAT FIT IN A TWEET ... THE WORLD IS NOT READY ... WRAP   ';
+  var sc=document.getElementById('scroll'),letters=[];
+  for(var i=0;i<TEXT.length;i++){var s=document.createElement('span');s.textContent=TEXT[i];sc.appendChild(s);letters.push(s)}
+  var CW=22;
+
+  var paused=false,t0=performance.now(),tAcc=0,last=t0;
+  document.getElementById('pause').onclick=function(){paused=!paused;this.textContent=paused?'▶ play':'❚❚ pause'};
+  function frame(now){
+    var dt=(now-last)/1000;last=now;if(!paused)tAcc+=dt;
+    gl.uniform2f(uR,canvas.width,canvas.height);gl.uniform1f(uT,tAcc);gl.uniform2f(uM,mx,my);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    var W=innerWidth,total=TEXT.length*CW,off=(tAcc*140)%(total+W);
+    for(var i=0;i<letters.length;i++){var x=W-off+i*CW;var l=letters[i];
+      if(x<-CW||x>W){l.style.display='none';continue}
+      l.style.display='';l.style.left=x+'px';l.style.top=(14+Math.sin(tAcc*4+i*.35)*14)+'px';
+      l.style.color='hsl('+((i*9+tAcc*90)%360)+',100%,65%)'}
+    requestAnimationFrame(frame)}
+  requestAnimationFrame(frame);
+
+  // chiptune: square arp over a minor progression + bass, scheduled ahead
+  var ac=null,musicOn=false,nextT=0,step=0,timer=null;
+  var CH=[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,65]];
+  function hz(m){return 440*Math.pow(2,(m-69)/12)}
+  function note(f,t,d,type,v){var o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;
+    g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d)}
+  function sched(){while(nextT<ac.currentTime+.4){var ch=CH[Math.floor(step/16)%4],k=step%16;
+      note(hz(ch[(k*3)%4]+12),nextT,.13,'square',.05);
+      if(k%4===0)note(hz(ch[0]-12),nextT,.28,'triangle',.18);
+      if(k%8===4)note(80,nextT,.08,'sawtooth',.04);
+      nextT+=.125;step++}}
+  document.getElementById('music').onclick=function(){
+    if(!musicOn){ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();nextT=ac.currentTime+.05;step=0;
+      timer=setInterval(sched,100);musicOn=true;this.textContent='♪ music: on'}
+    else{clearInterval(timer);musicOn=false;ac.suspend();this.textContent='♪ music: off'}};
+
+  var text='the ai demoscene is in the room. cube ∪ sphere, mirror floor, six lasers, sine scroller 👾';
+  document.getElementById('share').href='https://bsky.app/intent/compose?text='+encodeURIComponent(text+' https://demoscene.bisks.net/');
+})();
+</script>
+</body>
+</html>
