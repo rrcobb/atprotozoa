@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>simzork — a text adventure through your mutuals — bisks.net</title>
+    <meta name="description" content="A Zork pastiche. Type a Bluesky handle: every mutual becomes a room, their recent posts become things you can take, read and carry to the trophy case. It is pitch black. You are likely to be eaten by a grue." />
+    <meta property="og:title" content="simzork — a text adventure through your mutuals" />
+    <meta property="og:description" content="Every mutual is a room. Every post is an object. Mind the grue." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://simzork.bisks.net/" />
+    <meta property="og:image" content="https://simzork.bisks.net/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://simzork.bisks.net/og.png" />
+    <style>
+      :root {
+        --bg: #ffffff; --ink: #111111; --muted: #6b6b6b; --faint: #e4e4e4;
+        --accent: #1a5fd0; --bad: #c0392b;
+        --term: #0d0f0c; --termink: #cfe8c8; --termdim: #7b9475; --amber: #ffb84d;
+        --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--mono); font-size: 15px; line-height: 1.6; }
+      .wrap { max-width: 900px; margin: 0 auto; padding: 3rem 1.25rem 5rem; }
+      h1 { font-size: 1.05rem; font-weight: 600; margin: 0; }
+      h1 .slash { color: var(--muted); font-weight: 400; }
+      .intro { color: var(--muted); margin: 0.5rem 0 1.6rem; font-size: 0.9rem; max-width: 72ch; }
+      form.finder { margin: 0 0 0.6rem; max-width: 560px; }
+      label.lbl { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.4rem; text-transform: uppercase; letter-spacing: 0.05em; }
+      .searchrow { display: flex; gap: 0.5rem; }
+      input[type="text"] { flex: 1; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border: 1px solid var(--ink); border-radius: 3px; background: var(--bg); color: var(--ink); }
+      input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+      button { font-family: inherit; font-size: 0.9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); border-radius: 3px; cursor: pointer; }
+      button:disabled { opacity: 0.35; cursor: default; }
+      button.ghost { background: var(--bg); color: var(--ink); }
+      .msg { min-height: 1.2rem; font-size: 0.8rem; margin: 0.5rem 0 1.4rem; }
+      .msg.err { color: var(--bad); }
+
+      #game[hidden] { display: none; }
+      #term {
+        background: var(--term); color: var(--termink); border-radius: 6px;
+        padding: 1rem 1.1rem; height: 60vh; min-height: 340px; overflow-y: auto;
+        font-size: 0.88rem; line-height: 1.55;
+      }
+      #term .l { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 0.25rem; }
+      #term .echo { color: var(--amber); margin-top: 0.6rem; }
+      #term b { color: #fff; }
+      #term .dim { color: var(--termdim); }
+      #term .q { display: block; border-left: 3px solid var(--termdim); padding-left: 0.7rem; margin: 0.2rem 0; color: #fff; }
+      #term a { color: var(--amber); }
+      form.cmd { display: flex; align-items: center; gap: 0.5rem; background: var(--term); border-radius: 0 0 6px 6px; padding: 0.3rem 1.1rem 0.9rem; margin-top: -4px; }
+      form.cmd span { color: var(--amber); }
+      form.cmd input { flex: 1; background: transparent; color: var(--termink); border: none; border-bottom: 1px solid var(--termdim); border-radius: 0; padding: 0.4rem 0; }
+      form.cmd input:focus { outline: none; border-bottom-color: var(--amber); }
+      .quick { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+      .quick button { padding: 0.3rem 0.6rem; font-size: 0.78rem; }
+      footer { margin-top: 3rem; color: var(--muted); font-size: 0.78rem; border-top: 1px solid var(--faint); padding-top: 1rem; }
+      footer a { color: var(--accent); text-decoration: none; }
+      footer a:hover { text-decoration: underline; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>s<span onclick='var e=document.getElementById("handle");if(e){e.value="@cee.wtf";e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));e.focus();}' style="cursor:pointer">i</span>mzork <span class="slash">· a text adventure through your mutuals</span></h1>
+      <p class="intro">
+        You are standing in an open field west of a profile page. Type a Bluesky
+        handle: every <b>mutual</b> becomes a room in the simcluster, their
+        recent <b>posts</b> become things you can take, read and carry back to
+        the trophy case. Rooms where nobody posts are dark. It is advisable to
+        carry a lamp.
+      </p>
+
+      <form class="finder" id="form" autocomplete="off">
+        <label class="lbl" for="handle">a bluesky handle (the cave is built from its mutuals)</label>
+        <div class="searchrow">
+          <input type="text" id="handle" placeholder="e.g. alice.bsky.social" spellcheck="false" />
+          <button id="play" type="submit">enter the cave</button>
+        </div>
+      </form>
+      <p class="msg" id="msg">reads Bluesky's public graph in your browser — no login.</p>
+
+      <section id="game" hidden>
+        <div id="term" role="log" aria-live="polite"></div>
+        <form class="cmd" id="cmdform" autocomplete="off">
+          <span>&gt;</span>
+          <input type="text" id="cmd" spellcheck="false" autocapitalize="off" aria-label="command" />
+        </form>
+        <div class="quick" id="quick"></div>
+      </section>
+
+      <footer>
+        moots are mutuals — the follow-back set from <a href="https://simcluster.bisks.net/">simcluster clue</a>;
+        region names are curated trigrams from <a href="https://trigrams.bisks.net">trigrams</a>.
+        reads Bluesky's public AppView, no login, everything client-side. type “help” in the cave.
+        <a href="https://rateyourbuild.bisks.net/site/simzork">rate this on rateyourbuild →</a>
+      </footer>
+    </div>
+
+    <script src="lib/handle-typeahead.js"></script>
+    <script>
+      if (window.attachHandleTypeahead) window.attachHandleTypeahead(document.getElementById("handle"));
+    </script>
+    <script type="module">
+      import { moots } from "./lib/moots.js";
+      import { Game, ROOM_POSTS } from "./lib/game.js";
+
+      const $ = (id) => document.getElementById(id);
+      const form = $("form"), input = $("handle"), msg = $("msg"), play = $("play"),
+        gameEl = $("game"), term = $("term"), cmdform = $("cmdform"), cmd = $("cmd"), quick = $("quick");
+
+      let game = null, busy = false;
+      const history = []; let hpos = 0;
+
+      // one call = one line; parts are strings or {b|dim|pre|q|a,t}
+      function out(parts) {
+        const d = document.createElement("div");
+        d.className = "l";
+        for (const p of parts) {
+          if (typeof p === "string") { d.append(p); continue; }
+          let el;
+          if (p.a) { el = document.createElement("a"); el.href = p.a; el.target = "_blank"; el.rel = "noopener noreferrer"; el.textContent = p.t; }
+          else if (p.b !== undefined) { el = document.createElement("b"); el.textContent = p.b; }
+          else if (p.dim !== undefined) { el = document.createElement("span"); el.className = "dim"; el.textContent = p.dim; }
+          else if (p.q !== undefined) { el = document.createElement("span"); el.className = "q"; el.textContent = p.q; }
+          else if (p.pre !== undefined) { el = document.createElement("span"); el.textContent = p.pre; if (p.cls) d.className += " " + p.cls; }
+          else continue;
+          d.append(el);
+        }
+        term.append(d);
+        term.scrollTop = term.scrollHeight;
+      }
+
+      function setMsg(t, err) { msg.textContent = t; msg.className = "msg" + (err ? " err" : ""); }
+
+      async function fetchPosts(did) {
+        // ROOM_POSTS: a room holds the occupant's latest posts (see game.js).
+        const u = `https://api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(did)}&filter=posts_no_replies&limit=${ROOM_POSTS}`;
+        const r = await fetch(u);
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const d = await r.json();
+        return (d.feed || []).filter((f) => !f.reason && f.post.author.did === did).map((f) => f.post);
+      }
+
+      async function start(raw) {
+        const handle = raw.trim().replace(/^@/, "");
+        if (!handle) return setMsg("type a handle first", true);
+        play.disabled = true;
+        setMsg("lighting a match…");
+        try {
+          const res = await moots(handle, { onStep: (s) => setMsg(s) });
+          if (!res.pool.length) throw new Error("that handle has no mutuals or follows to build rooms from");
+          game = new Game(res.self, res.pool, { out, fetchPosts });
+          term.textContent = "";
+          gameEl.hidden = false;
+          const home = game.rooms[0];
+          home.visited = true;
+          game.visitedCount = 1;
+          out([{ b: "SIMZORK: The Great Underground Mutual Graph" }]);
+          out([{ dim: `A cave of ${game.rooms.length} rooms in ${game.regions.length} regions, built from @${res.self.handle}'s ${res.kind}. Type “help” for commands.` }]);
+          out([""]);
+          game.describe(true);
+          setMsg(`${res.pool.length} ${res.kind} became rooms.`);
+          cmd.focus();
+        } catch (e) {
+          setMsg(String(e.message || e), true);
+        }
+        play.disabled = false;
+      }
+
+      async function run(line) {
+        if (!game || busy) return;
+        busy = true;
+        cmd.disabled = true;
+        try { await game.command(line); }
+        catch (e) { out([{ dim: "(the cave shudders: " + (e.message || e) + ")" }]); }
+        busy = false;
+        cmd.disabled = false;
+        cmd.focus();
+      }
+
+      form.addEventListener("submit", (e) => { e.preventDefault(); start(input.value); });
+      cmdform.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const v = cmd.value;
+        cmd.value = "";
+        if (v.trim()) { history.push(v); hpos = history.length; }
+        run(v);
+      });
+      cmd.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp" && hpos > 0) { cmd.value = history[--hpos]; e.preventDefault(); }
+        else if (e.key === "ArrowDown") { cmd.value = history[++hpos] || ""; hpos = Math.min(hpos, history.length); e.preventDefault(); }
+      });
+      for (const c of ["look", "north", "south", "east", "west", "take all", "inventory", "lamp on", "help"]) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ghost"; b.textContent = c;
+        b.addEventListener("click", () => run(c));
+        quick.append(b);
+      }
+    </script>
+  </body>
+</html>
