@@ -3,9 +3,9 @@
 // everything stacked on it sits over its support span (the x-range of its contact
 // points). That's a statics check, not a full rigid-body sim, so it is fast,
 // deterministic and never jitters.
-const W = 800, H = 640;
-const HEAD_CX = 400, HEAD_BASE = 640, HEAD_RX = 212, HEAD_RY = 236;
-const EGG_TAPER = 0.2;      // dome narrows toward the crown by this fraction: wide at the brow, egg-pointed on top
+const W = 800, H = 720;
+// the head's silhouette and portrait live in head.js (loaded first)
+const { HEAD_CX, HEAD_BASE, HEAD_RY, headPoly, drawHead: paintHead } = window.DomeHead;
 const CONTACT_EPS = 2.5;   // px: how close to the lowest point counts as touching
 const TOL = 3;             // px: slack on each side of the support span
 const MAX_SLOPE = 0.85;    // tan(~40deg): steeper support surface and a rock slides
@@ -69,16 +69,6 @@ const ROCK_COLORS = ["#8a8f98", "#7b7468", "#9a8f80", "#6f7a80", "#85796f"];
 function worldPoly(piece, x, y, ang) {
   const c = Math.cos(ang), s = Math.sin(ang);
   return piece.local.map(p => ({ x: x + p.x * c - p.y * s, y: y + p.x * s + p.y * c }));
-}
-
-function headPoly() {
-  const pts = [];
-  for (let i = 0; i <= 80; i++) {
-    const t = Math.PI + (i / 80) * Math.PI;
-    const up = -Math.sin(t); // 0 at the brow line, 1 at the crown
-    pts.push({ x: HEAD_CX + Math.cos(t) * HEAD_RX * (1 - EGG_TAPER * up), y: HEAD_BASE + Math.sin(t) * HEAD_RY });
-  }
-  return pts; // open dome arc, left to right; closed by the final edge below
 }
 
 // y of the top surface of a polygon at x (smallest y), or null
@@ -328,32 +318,7 @@ function drawBackground() {
   ctx.fillStyle = "#e9d9a6"; ctx.fillRect(0, sy + 110 - cam * 0.1, W, H);
 }
 
-function drawHead() {
-  const top = HEAD_BASE - HEAD_RY;
-  ctx.save();
-  // ears
-  ctx.fillStyle = "#e8b48f";
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(HEAD_CX + sx * (HEAD_RX - 2), HEAD_BASE - 30, 20, 38, 0, 0, Math.PI * 2); ctx.fill(); }
-  // dome
-  const g = ctx.createRadialGradient(HEAD_CX - 60, top + 40, 10, HEAD_CX, HEAD_BASE, HEAD_RX);
-  g.addColorStop(0, "#ffe3c9"); g.addColorStop(0.5, "#f2bf9a"); g.addColorStop(1, "#d99a74");
-  ctx.fillStyle = g;
-  ctx.beginPath(); pathPoly(headPoly()); ctx.fill();
-  // gleam
-  ctx.fillStyle = "rgba(255,255,255,.55)";
-  ctx.beginPath(); ctx.ellipse(HEAD_CX - 70, top + 55, 46, 16, -0.5, 0, Math.PI * 2); ctx.fill();
-  // forehead creases
-  ctx.strokeStyle = "rgba(150,90,60,.35)"; ctx.lineWidth = 3; ctx.lineCap = "round";
-  for (const y of [HEAD_BASE - 95, HEAD_BASE - 75]) { ctx.beginPath(); ctx.moveTo(HEAD_CX - 90, y); ctx.quadraticCurveTo(HEAD_CX, y - 12, HEAD_CX + 90, y); ctx.stroke(); }
-  // brows and eyes
-  ctx.strokeStyle = "#5a3b2a"; ctx.lineWidth = 7;
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(HEAD_CX + sx * 30, HEAD_BASE - 40); ctx.lineTo(HEAD_CX + sx * 110, HEAD_BASE - 46); ctx.stroke(); }
-  ctx.fillStyle = "#fff";
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.ellipse(HEAD_CX + sx * 70, HEAD_BASE - 6, 24, 15, 0, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = "#2a2018";
-  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.arc(HEAD_CX + sx * 70, HEAD_BASE - 6, 8, 0, Math.PI * 2); ctx.fill(); }
-  ctx.restore();
-}
+function drawHead() { paintHead(ctx); }
 
 function draw(t) {
   drawBackground();
