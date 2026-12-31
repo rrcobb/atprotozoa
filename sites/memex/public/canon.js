@@ -67,8 +67,8 @@ export const CANON = [
     id: "mad-at-something-didnt-happen",
     text: "You are mad at something that didn't happen because you can't read",
     note:
-      "Added to the canon by @antiali.as (an atomic skeet) — quoted from a post by @andymasley.bsky.social.",
-    addedBy: "antiali.as",
+      "An atomic skeet from @andymasley.bsky.social.",
+    source: "https://bsky.app/profile/did:plc:kujygvp2rz4hyratlykzsqka/post/3n5wvxhczsk22",
   },
 ];
 

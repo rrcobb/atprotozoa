@@ -41,7 +41,7 @@ const CANON: Record<string, { text: string; note: string }> = {
   },
   "mad-at-something-didnt-happen": {
     text: "You are mad at something that didn't happen because you can't read",
-    note: "an atomic skeet from @andymasley.bsky.social, added by @antiali.as.",
+    note: "an atomic skeet from @andymasley.bsky.social.",
   },
   "shapes-dont-fit-words": {
     text: "I have a lot of thoughts about this topic but unfortunately none of the shapes fit into words",
