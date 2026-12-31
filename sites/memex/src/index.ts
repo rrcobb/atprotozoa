@@ -39,6 +39,10 @@ const CANON: Record<string, { text: string; note: string }> = {
     note:
       "the deepest cut in the set. Alphabetically first, so it's what tk0l actually searches to find this whole thread again — an homage to Xavier: Renegade Angel's aardvark bit.",
   },
+  "mad-at-something-didnt-happen": {
+    text: "You are mad at something that didn't happen because you can't read",
+    note: "an atomic skeet from @andymasley.bsky.social, added by @antiali.as.",
+  },
   "shapes-dont-fit-words": {
     text: "I have a lot of thoughts about this topic but unfortunately none of the shapes fit into words",
     note: "for when there's too much to say and no way to say it.",

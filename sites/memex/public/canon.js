@@ -63,6 +63,13 @@ export const CANON = [
     source: "https://bsky.app/profile/jane.inurhead.lol/post/3mkndudy44d23",
     addedBy: "antiali.as",
   },
+  {
+    id: "mad-at-something-didnt-happen",
+    text: "You are mad at something that didn't happen because you can't read",
+    note:
+      "Added to the canon by @antiali.as (an atomic skeet) — quoted from a post by @andymasley.bsky.social.",
+    addedBy: "antiali.as",
+  },
 ];
 
 export const THREAD_URL = "https://bsky.app/profile/tk0l.bsky.social/post/3m4jhhxxthc2q";
