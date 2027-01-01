@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pfpswap — who wants art, who made it</title>
+<meta name="description" content="A public list for profile-picture art swaps. Add your name, pick a color, and drop a dot under someone's name when you've drawn their pfp.">
+<meta property="og:title" content="pfpswap">
+<meta property="og:description" content="A public list for pfp art swaps. Add your name, pick a color, drop a dot under someone's name when you've drawn them.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://pfpswap.bisks.net/">
+<meta property="og:image" content="https://pfpswap.bisks.net/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://pfpswap.bisks.net/og.png">
+<style>
+  :root { --bg:#14121c; --card:#1e1b2b; --line:#332f47; --fg:#ece9f7; --dim:#9a94b5; --accent:#ffb84d; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  h1 { margin:0 0 .25rem; font-size:2rem; letter-spacing:-.02em; }
+  .sub { color:var(--dim); margin:0 0 1.25rem; }
+  a { color: var(--accent); }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem; margin-bottom:1rem; }
+  .row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+  input[type=text] { background:#12101a; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.5rem .7rem; font:inherit; flex:1; min-width:12rem; }
+  button { background:var(--accent); color:#1a1200; border:0; border-radius:8px; padding:.5rem .9rem; font:inherit; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--fg); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .swatches { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+  .sw { width:1.6rem; height:1.6rem; border-radius:50%; border:2px solid transparent; padding:0; }
+  .sw.on { border-color:#fff; box-shadow:0 0 0 2px var(--bg) inset; }
+  input[type=color] { width:2rem; height:2rem; border:0; padding:0; background:none; cursor:pointer; }
+  .status { color:var(--dim); font-size:.9rem; min-height:1.3em; margin:.4rem 0 0; }
+  .status.err { color:#ff8a8a; }
+  .tools { display:flex; flex-wrap:wrap; gap:.5rem; margin:1rem 0 .6rem; align-items:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(270px,1fr)); gap:.7rem; }
+  .person { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.8rem; display:flex; flex-direction:column; gap:.5rem; }
+  .person.me { border-color:var(--accent); }
+  .who { display:flex; gap:.6rem; align-items:center; min-width:0; }
+  .who img { width:44px; height:44px; border-radius:50%; background:#000; flex:none; object-fit:cover; }
+  .who .nm { min-width:0; }
+  .who .nm b, .who .nm span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .who .nm span { color:var(--dim); font-size:.85rem; }
+  .who a { color:inherit; text-decoration:none; }
+  .note { color:var(--dim); font-size:.9rem; margin:0; }
+  .dots { display:flex; flex-wrap:wrap; gap:.3rem; min-height:1.5rem; align-items:center; }
+  .dot { width:1.3rem; height:1.3rem; border-radius:50%; border:2px solid rgba(255,255,255,.25); display:inline-block; padding:0; background:var(--c); }
+  a.dot:hover, button.dot:hover { border-color:#fff; }
+  .none { color:var(--dim); font-size:.85rem; }
+  .act { align-self:flex-start; font-size:.85rem; padding:.3rem .7rem; }
+  .count { color:var(--dim); font-size:.85rem; }
+  footer { margin-top:2rem; color:var(--dim); font-size:.85rem; }
+  footer a { color:var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <h1>pf<span id="secret">p</span>swap</h1>
+  <p class="sub">A public list for profile-picture art swaps. Add your name and a color. When you draw someone's pfp, drop a dot in your color under their name, so everyone can see who's been drawn and who's still waiting.</p>
+
+  <section class="panel" id="authPanel">
+    <div id="signedOut">
+      <div class="row">
+        <input type="text" id="handle" placeholder="you.bsky.social" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="signin" type="button">sign in with Bluesky</button>
+      </div>
+      <p class="status">Sign in to join the list or add dots. Reading the list needs no account. This site can only write its own two record types to your repo.</p>
+    </div>
+    <div id="signedIn" hidden>
+      <div class="row">
+        <span>signed in as <b id="me"></b></span>
+        <button class="ghost" id="signout" type="button">sign out</button>
+      </div>
+      <div id="joinBox" style="margin-top:.8rem">
+        <div class="row" style="margin-bottom:.5rem"><b id="joinTitle">join the list</b></div>
+        <div class="swatches" id="swatches"></div>
+        <div class="row" style="margin-top:.6rem">
+          <input type="text" id="note" maxlength="140" placeholder="optional: what you draw, or what you'd like drawn">
+          <button id="join" type="button">add me</button>
+          <button class="ghost" id="leave" type="button" hidden>take me off</button>
+        </div>
+      </div>
+    </div>
+    <p class="status" id="status"></p>
+  </section>
+
+  <div class="tools">
+    <input type="text" id="filter" placeholder="filter by name or handle" autocomplete="off">
+    <button class="ghost" id="sort" type="button">sort: fewest dots first</button>
+    <button class="ghost" id="refresh" type="button">refresh</button>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+  <p class="status" id="listStatus">loading the list…</p>
+
+  <footer>
+    <a id="share" href="#" target="_blank" rel="noopener">post about it on Bluesky</a> ·
+    <a href="https://rateyourbuild.bisks.net/site/pfpswap">rate this on rateyourbuild →</a> ·
+    <a href="https://bisks.net/">more at bisks.net</a>
+    <br>The list is the set of <code>net.bisks.pfpswap.entry</code> and <code>net.bisks.pfpswap.dot</code> records in everyone's own repo. Nothing is stored on this site, and anyone can add records by hand, so treat it as friendly rather than secure.
+  </footer>
+</main>
+<script src="lib/handle-typeahead.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
